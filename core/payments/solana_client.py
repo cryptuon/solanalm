@@ -23,6 +23,7 @@ from solana.rpc.types import TxOpts
 from core.models.schemas import PaymentRequest, PaymentResult
 from core.config.settings import get_settings
 from core.payments.wallet_manager import WalletManager
+from core.payments.units import sol_to_lamports, lamports_to_sol
 from core.payments.key_storage import get_key_storage
 from core.payments.exceptions import (
     SolanaPaymentError,
@@ -173,7 +174,10 @@ class SolanaPaymentClient:
             raise InvalidWalletAddressError(to_wallet, "Invalid destination wallet")
 
         # Convert SOL to lamports
-        lamports = int(amount * 1_000_000_000)
+        try:
+            lamports = sol_to_lamports(amount)
+        except (TypeError, ValueError) as exc:
+            raise SolanaPaymentError(str(exc)) from exc
 
         if lamports <= 0:
             raise SolanaPaymentError("Payment amount must be positive")
@@ -217,7 +221,7 @@ class SolanaPaymentClient:
         fake_signature = f"sim_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{random.randint(1000, 9999)}"
 
         logger.info(
-            f"[SIMULATED] Payment: {lamports / 1e9:.6f} SOL "
+            f"[SIMULATED] Payment: {lamports_to_sol(lamports):.6f} SOL "
             f"from {str(from_pubkey)[:8]}... to {str(to_pubkey)[:8]}..."
         )
 
@@ -226,7 +230,7 @@ class SolanaPaymentClient:
 
         return PaymentResult(
             transaction_signature=fake_signature,
-            amount_sol=lamports / 1_000_000_000,
+            amount_sol=float(lamports_to_sol(lamports)),
             from_wallet=str(from_pubkey),
             to_wallet=str(to_pubkey),
             block_height=1000 + random.randint(1, 1000),
@@ -252,7 +256,7 @@ class SolanaPaymentClient:
 
         # Check treasury balance
         await self.wallet_manager.ensure_sufficient_balance(
-            amount_sol=lamports / 1_000_000_000,
+            amount_sol=float(lamports_to_sol(lamports)),
             include_fee=True
         )
 
@@ -273,13 +277,13 @@ class SolanaPaymentClient:
         block_height = await self._wait_for_confirmation(signature)
 
         logger.info(
-            f"Payment confirmed: {lamports / 1e9:.6f} SOL to {str(to_pubkey)[:8]}... "
+            f"Payment confirmed: {lamports_to_sol(lamports):.6f} SOL to {str(to_pubkey)[:8]}... "
             f"(tx: {signature[:16]}...)"
         )
 
         return PaymentResult(
             transaction_signature=signature,
-            amount_sol=lamports / 1_000_000_000,
+            amount_sol=float(lamports_to_sol(lamports)),
             from_wallet=str(self.wallet_manager.treasury_pubkey),
             to_wallet=str(to_pubkey),
             block_height=block_height,
@@ -439,7 +443,7 @@ class SolanaPaymentClient:
         )
 
     async def get_balance(self, wallet_address: str) -> float:
-        """Get wallet balance in SOL"""
+        """Get SOL as a compatibility float (large balances may round)."""
         if self.wallet_manager:
             return await self.wallet_manager.get_balance(wallet_address)
 
@@ -449,7 +453,7 @@ class SolanaPaymentClient:
         try:
             pubkey = PublicKey.from_string(wallet_address)
             response = await self.client.get_balance(pubkey, commitment=Confirmed)
-            return (response.value or 0) / 1_000_000_000
+            return float(lamports_to_sol(response.value or 0))
         except Exception as e:
             logger.error(f"Failed to get balance: {e}")
             return 0.0

@@ -5,6 +5,7 @@ Manages treasury wallet and provides wallet operations for the payment system.
 """
 
 import logging
+from decimal import Decimal
 from typing import Optional
 from datetime import datetime
 
@@ -13,6 +14,7 @@ from solders.pubkey import Pubkey as PublicKey
 from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Confirmed
 
+from core.payments.units import sol_to_lamports, lamports_to_sol
 from core.payments.key_storage import KeyStorage, get_key_storage
 from core.payments.exceptions import (
     InsufficientFundsError,
@@ -132,7 +134,7 @@ class WalletManager:
             wallet_address: Solana wallet address
 
         Returns:
-            Balance in SOL
+            Balance in SOL as a compatibility float (large balances may round)
         """
         if not self.client:
             raise RuntimeError("Wallet manager not initialized")
@@ -142,7 +144,7 @@ class WalletManager:
             response = await self.client.get_balance(pubkey, commitment=Confirmed)
 
             if response.value is not None:
-                return response.value / 1_000_000_000  # lamports to SOL
+                return float(lamports_to_sol(response.value))
             return 0.0
 
         except Exception as e:
@@ -170,15 +172,15 @@ class WalletManager:
         Raises:
             InsufficientFundsError: If balance is insufficient
         """
-        fee_estimate = 0.000005 if include_fee else 0  # ~5000 lamports
-        required = amount_sol + fee_estimate
+        fee_estimate = lamports_to_sol(5000 if include_fee else 0)  # ~5000 lamports
+        required = Decimal(str(amount_sol)) + fee_estimate
 
         balance = await self.get_treasury_balance()
 
-        if balance < required:
+        if Decimal(str(balance)) < required:
             raise InsufficientFundsError(
                 wallet=self.treasury_address,
-                required=required,
+                required=float(required),
                 available=balance,
                 include_fee=include_fee
             )
@@ -201,7 +203,7 @@ class WalletManager:
             raise RuntimeError("Wallet manager not initialized")
 
         try:
-            lamports = int(min(amount_sol, 2.0) * 1_000_000_000)
+            lamports = min(sol_to_lamports(amount_sol), 2 * 1_000_000_000)
 
             response = await self.client.request_airdrop(
                 self.treasury_pubkey,

@@ -55,6 +55,7 @@ redis = "^5.0.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.4.2"
+hypothesis = "^6.0.0"
 black = "^25.1.0"
 flake8 = "^7.3.0"
 mypy = "^1.17.1"
