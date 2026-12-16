@@ -4,10 +4,13 @@ JWT tokens, API keys, rate limiting, and security middleware
 """
 
 import jwt
+import os
+import re
+from threading import Lock
 import hashlib
 import secrets
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any, Union
 from dataclasses import dataclass, field
 from enum import Enum
@@ -18,7 +21,8 @@ from collections import defaultdict, deque
 from fastapi import HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import bcrypt
-import base58  # For Solana address validation
+import base58
+from solders.pubkey import Pubkey
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +80,15 @@ class RateLimitEntry:
     blocked_until: Optional[datetime] = None
 
 
+@dataclass(frozen=True)
+class WalletChallenge:
+    wallet_address: str
+    domain: str
+    message: str
+    issued_at: int
+    expires_at: int
+
+
 class SecurityManager:
     """Comprehensive security and authentication manager"""
 
@@ -98,6 +111,12 @@ class SecurityManager:
         self.max_failed_attempts = 5
         self.lockout_duration_minutes = 30
         self.password_min_length = 8
+
+        # Trusted deployment configuration, never a request Host header.
+        self._wallet_auth_domain = os.getenv("WALLET_AUTH_DOMAIN")
+        self._wallet_challenges: Dict[str, WalletChallenge] = {}
+        self._wallet_challenge_lock = Lock()
+        self._wallet_challenge_limit = 10000
 
         # JWT bearer token handler
         self.bearer = HTTPBearer(auto_error=False)
@@ -127,9 +146,8 @@ class SecurityManager:
             if not isinstance(address, str) or not 32 <= len(address) <= 44:
                 return False
 
-            # Try to decode as base58
-            decoded = base58.b58decode(address)
-            return len(decoded) == 32
+            Pubkey.from_string(address)
+            return True
         except Exception:
             return False
 
@@ -245,98 +263,79 @@ class SecurityManager:
         return None
 
     def authenticate_wallet(self, wallet_address: str, signature: str, message: str) -> Optional[User]:
-        """
-        Authenticate using Solana wallet signature (Ed25519)
+        """Verify the exact server-issued challenge and consume it once.
 
-        The message format should be:
-        "SolanaLM Authentication\nTimestamp: {unix_timestamp}\nNonce: {random_nonce}"
-
-        This prevents replay attacks by including timestamp and nonce.
+        Verification, consumption, and user lookup/registration share one lock.
+        Invalid signatures leave the challenge available for a valid retry.
+        Replay protection is local to this manager in this process only.
         """
-        if not self.validate_solana_address(wallet_address):
-            logger.warning(f"Invalid wallet address format: {wallet_address[:8]}...")
+        if (not self.validate_solana_address(wallet_address)
+                or not isinstance(signature, str) or not 1 <= len(signature) <= 88
+                or not isinstance(message, str) or len(message) > 2048):
             return None
 
         try:
-            # Decode the wallet address (base58 to bytes - this is the public key)
-            public_key_bytes = base58.b58decode(wallet_address)
+            import nacl.signing
 
-            # Decode the signature (base58 encoded)
+            domain = self._get_wallet_auth_domain()
+            nonce_lines = [line for line in message.split('\n') if line.startswith('Nonce: ')]
+            if len(nonce_lines) != 1:
+                return None
+            nonce = nonce_lines[0][7:]
             signature_bytes = base58.b58decode(signature)
-
-            # Verify signature length (Ed25519 signatures are 64 bytes)
             if len(signature_bytes) != 64:
-                logger.warning(f"Invalid signature length: {len(signature_bytes)}, expected 64")
                 return None
 
-            # Parse and validate message timestamp
-            if not self._validate_message_timestamp(message):
-                logger.warning("Message timestamp expired or invalid")
-                return None
-
-            # Verify the signature using nacl (PyNaCl) if available
-            try:
-                import nacl.signing
-                import nacl.exceptions
-
-                verify_key = nacl.signing.VerifyKey(public_key_bytes)
-
-                try:
-                    # This will raise BadSignatureError if verification fails
-                    verify_key.verify(message.encode('utf-8'), signature_bytes)
-                except nacl.exceptions.BadSignatureError:
-                    logger.warning(f"Signature verification failed for wallet: {wallet_address[:8]}...")
+            with self._wallet_challenge_lock:
+                now = time.time()
+                self._cleanup_wallet_challenges(now)
+                challenge = self._wallet_challenges.get(nonce)
+                if (challenge is None or challenge.wallet_address != wallet_address
+                        or challenge.domain != domain or challenge.message != message
+                        or not challenge.issued_at <= now < challenge.expires_at):
                     return None
 
-            except ImportError:
-                # PyNaCl not installed - log warning and skip verification in development
-                import os
-                if os.getenv("SOLANALM_ENVIRONMENT", "development") != "development":
-                    logger.error("PyNaCl not installed - wallet signature verification unavailable in production")
+                verify_key = nacl.signing.VerifyKey(bytes(Pubkey.from_string(wallet_address)))
+                verify_key.verify(message.encode('utf-8'), signature_bytes)
+                # Recheck expiry after cryptographic verification.
+                if not challenge.issued_at <= time.time() < challenge.expires_at:
                     return None
-                logger.warning("PyNaCl not installed - skipping signature verification in development mode")
+                del self._wallet_challenges[nonce]
 
-            # Signature is valid - look up or create user
-            user_id = self.user_by_wallet.get(wallet_address)
-
-            if user_id and user_id in self.users:
-                user = self.users[user_id]
-                if user.is_active:
+                user_id = self.user_by_wallet.get(wallet_address)
+                if user_id and user_id in self.users:
+                    user = self.users[user_id]
+                    if not user.is_active:
+                        return None
                     user.last_login = datetime.utcnow()
-                    logger.info(f"Wallet authentication successful: {wallet_address[:8]}...")
                     return user
-                else:
-                    logger.warning(f"Wallet user is inactive: {wallet_address[:8]}...")
-                    return None
-
-            # Auto-register new wallet users
-            return self._auto_register_wallet_user(wallet_address)
-
-        except Exception as e:
-            logger.error(f"Wallet authentication error: {e}")
+                return self._auto_register_wallet_user(wallet_address)
+        except Exception:
+            # Includes missing PyNaCl, malformed Base58 and invalid signatures.
+            # Never log untrusted message/signature or exception contents.
+            logger.warning("Wallet authentication failed")
             return None
 
-    def _validate_message_timestamp(self, message: str, max_age_seconds: int = 300) -> bool:
-        """Validate that the message timestamp is within acceptable window (default 5 minutes)"""
-        try:
-            import time as time_module
+    def _get_wallet_auth_domain(self) -> str:
+        """Require an explicit DNS name/IPv4 authority with an optional port."""
+        domain = self._wallet_auth_domain
+        if not isinstance(domain, str) or len(domain) > 253:
+            raise ValueError("Configure WALLET_AUTH_DOMAIN for wallet sign-in")
+        host, separator, port = domain.partition(':')
+        if (separator and (not port.isascii() or not port.isdigit()
+                           or not 1 <= int(port) <= 65535)):
+            raise ValueError("Invalid WALLET_AUTH_DOMAIN port")
+        if not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                   for label in host.split('.')):
+            raise ValueError("Invalid WALLET_AUTH_DOMAIN host")
+        return domain
 
-            for line in message.split('\n'):
-                if line.startswith('Timestamp:'):
-                    timestamp = int(line.split(':')[1].strip())
-                    current_time = int(time_module.time())
-
-                    # Check timestamp is within acceptable window
-                    if abs(current_time - timestamp) > max_age_seconds:
-                        return False
-                    return True
-
-            # No timestamp found in message
-            logger.warning("No timestamp found in authentication message")
-            return False
-        except (ValueError, IndexError) as e:
-            logger.warning(f"Failed to parse message timestamp: {e}")
-            return False
+    def _cleanup_wallet_challenges(self, now: float) -> None:
+        """Called only while holding the challenge lock."""
+        expired = [nonce for nonce, challenge in self._wallet_challenges.items()
+                   if now >= challenge.expires_at]
+        for nonce in expired:
+            del self._wallet_challenges[nonce]
 
     def _auto_register_wallet_user(self, wallet_address: str) -> User:
         """Auto-register a new wallet-based user"""
@@ -356,23 +355,44 @@ class SecurityManager:
         return user
 
     def generate_auth_challenge(self, wallet_address: str) -> Dict[str, Any]:
-        """Generate authentication challenge for wallet signing"""
-        import time as time_module
+        """Issue a wallet-bound SIWS-style challenge valid for 300 seconds.
 
+        Set WALLET_AUTH_DOMAIN to the trusted lowercase host[:port] before
+        constructing the manager (e.g. gateway.example.com or localhost:8001).
+        Clients must sign the returned message verbatim; legacy messages are
+        no longer accepted. The bounded in-memory store is manager/process-local;
+        independent workers need shared atomic storage before deployment.
+        """
         if not self.validate_solana_address(wallet_address):
             raise ValueError("Invalid wallet address format")
-
-        nonce = secrets.token_hex(16)
-        timestamp = int(time_module.time())
-
-        message = f"SolanaLM Authentication\nTimestamp: {timestamp}\nNonce: {nonce}"
-
-        return {
-            'message': message,
-            'nonce': nonce,
-            'timestamp': timestamp,
-            'wallet_address': wallet_address
-        }
+        domain = self._get_wallet_auth_domain()
+        with self._wallet_challenge_lock:
+            timestamp = int(time.time())
+            self._cleanup_wallet_challenges(timestamp)
+            if len(self._wallet_challenges) >= self._wallet_challenge_limit:
+                raise ValueError("Too many outstanding wallet challenges")
+            nonce = secrets.token_hex(16)
+            while nonce in self._wallet_challenges:
+                nonce = secrets.token_hex(16)
+            expires_at = timestamp + 300
+            issued = datetime.fromtimestamp(timestamp, timezone.utc).isoformat().replace('+00:00', 'Z')
+            expiration = datetime.fromtimestamp(expires_at, timezone.utc).isoformat().replace('+00:00', 'Z')
+            message = (
+                f"{domain} wants you to sign in with your Solana account:\n"
+                f"{wallet_address}\n\nSign in to SolanaLM.\n\n"
+                f"Nonce: {nonce}\nIssued At: {issued}\nExpiration Time: {expiration}"
+            )
+            self._wallet_challenges[nonce] = WalletChallenge(
+                wallet_address, domain, message, timestamp, expires_at
+            )
+            return {
+                'message': message,
+                'nonce': nonce,
+                'timestamp': timestamp,
+                'wallet_address': wallet_address,
+                'domain': domain,
+                'expires_at': expires_at,
+            }
 
     def create_jwt_token(self, user: User) -> str:
         """Create a JWT token for a user"""
