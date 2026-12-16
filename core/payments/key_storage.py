@@ -92,7 +92,8 @@ class FileKeyStorage(KeyStorage):
     File format (same as `solana-keygen new`):
         [array of 64 integers representing the secret key bytes]
 
-    Optionally supports password-encrypted files.
+    Password-encrypted writes use encrypted:v2:<base64 salt>:<base64 token>.
+    Legacy encrypted files remain readable and migrate on explicit save.
     """
 
     def __init__(
@@ -116,7 +117,9 @@ class FileKeyStorage(KeyStorage):
                 content = f.read()
 
             # Handle encrypted files
-            if self.password and content.startswith('encrypted:'):
+            if content.startswith('encrypted:'):
+                if self.password is None:
+                    raise KeyStorageError('load', 'Password required for encrypted keyfile')
                 content = self._decrypt(content, self.password)
 
             # Parse JSON array of bytes
@@ -130,10 +133,10 @@ class FileKeyStorage(KeyStorage):
 
             return Keypair.from_bytes(key_bytes)
 
-        except json.JSONDecodeError as e:
-            raise KeyStorageError("load", f"Invalid JSON in keyfile: {e}")
-        except Exception as e:
-            raise KeyStorageError("load", f"Failed to load keyfile: {e}")
+        except KeyStorageError:
+            raise
+        except Exception:
+            raise KeyStorageError("load", "Failed to load keyfile") from None
 
     async def save_keypair(self, keypair: Keypair) -> None:
         """Save keypair to JSON file"""
@@ -146,7 +149,7 @@ class FileKeyStorage(KeyStorage):
             content = json.dumps(list(secret_key))
 
             # Encrypt if password provided
-            if self.password:
+            if self.password is not None:
                 content = self._encrypt(content, self.password)
 
             # Create the file owner-only from the start (no window where the
@@ -159,15 +162,17 @@ class FileKeyStorage(KeyStorage):
 
             logger.info(f"Keypair saved to {self.file_path}")
 
-        except Exception as e:
-            raise KeyStorageError("save", f"Failed to save keyfile: {e}")
+        except KeyStorageError:
+            raise
+        except Exception:
+            raise KeyStorageError("save", "Failed to save keyfile") from None
 
     async def exists(self) -> bool:
         """Check if keyfile exists"""
         return self.file_path.exists()
 
     def _encrypt(self, content: str, password: str) -> str:
-        """Encrypt content with password (simple implementation)"""
+        """Encrypt with a fresh salt and the V2 work factor."""
         try:
             from cryptography.fernet import Fernet
             from cryptography.hazmat.primitives import hashes
@@ -175,12 +180,12 @@ class FileKeyStorage(KeyStorage):
             import base64
 
             # Derive key from password
-            salt = b'solanalm_treasury_salt'  # In production, use random salt stored with file
+            salt = os.urandom(16)
             kdf = PBKDF2HMAC(
                 algorithm=hashes.SHA256(),
                 length=32,
                 salt=salt,
-                iterations=100000,
+                iterations=600000,
             )
             key = base64.urlsafe_b64encode(kdf.derive(password.encode()))
 
@@ -188,11 +193,17 @@ class FileKeyStorage(KeyStorage):
             f = Fernet(key)
             encrypted = f.encrypt(content.encode())
 
-            return f"encrypted:{base64.b64encode(encrypted).decode()}"
+            return (
+                f"encrypted:v2:{base64.b64encode(salt).decode()}:"
+                f"{base64.b64encode(encrypted).decode()}"
+            )
 
         except ImportError:
-            logger.warning("cryptography package not installed - saving unencrypted")
-            return content
+            raise KeyStorageError(
+                "encrypt", "cryptography package is required for encrypted keyfiles"
+            ) from None
+        except Exception:
+            raise KeyStorageError("encrypt", "Failed to encrypt keyfile") from None
 
     def _decrypt(self, content: str, password: str) -> str:
         """Decrypt content with password"""
@@ -202,16 +213,28 @@ class FileKeyStorage(KeyStorage):
             from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
             import base64
 
-            # Remove prefix
-            encrypted_data = base64.b64decode(content[10:])  # Remove "encrypted:"
+            parts = content.split(':')
+            if len(parts) == 4 and parts[:2] == ['encrypted', 'v2']:
+                salt = base64.b64decode(parts[2], validate=True)
+                if len(salt) != 16:
+                    raise ValueError('Invalid salt length')
+                token = parts[3]
+                iterations = 600000
+            elif len(parts) == 2 and parts[0] == 'encrypted':
+                # Original V1 format: fixed salt and work factor.
+                salt = b'solanalm_treasury_salt'
+                token = parts[1]
+                iterations = 100000
+            else:
+                raise ValueError('Unsupported or malformed encrypted keyfile')
+            encrypted_data = base64.b64decode(token, validate=True)
 
             # Derive key from password
-            salt = b'solanalm_treasury_salt'
             kdf = PBKDF2HMAC(
                 algorithm=hashes.SHA256(),
                 length=32,
                 salt=salt,
-                iterations=100000,
+                iterations=iterations,
             )
             key = base64.urlsafe_b64encode(kdf.derive(password.encode()))
 
@@ -219,8 +242,8 @@ class FileKeyStorage(KeyStorage):
             f = Fernet(key)
             return f.decrypt(encrypted_data).decode()
 
-        except Exception as e:
-            raise KeyStorageError("decrypt", f"Failed to decrypt keyfile: {e}")
+        except Exception:
+            raise KeyStorageError("decrypt", "Failed to decrypt keyfile") from None
 
 
 class MemoryKeyStorage(KeyStorage):
