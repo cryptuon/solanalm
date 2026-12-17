@@ -16,6 +16,7 @@ cp .env.example .env
 # Network Configuration
 SOLANA_NETWORK=devnet          # devnet, testnet, mainnet-beta
 SOLANA_RPC_URL=https://api.devnet.solana.com
+SOLANA_AUTO_AIRDROP=false      # Automatic treasury funding is opt-in
 
 # Gateway Settings
 GATEWAY_HOST=localhost
@@ -83,6 +84,7 @@ COHERE_API_KEY=...
 | `SOLANALM_ENVIRONMENT` | `development` | Environment: development, testnet, mainnet |
 | `SOLANA_NETWORK` | `devnet` | Solana network to connect to |
 | `SOLANA_RPC_URL` | Auto | RPC endpoint URL |
+| `SOLANA_AUTO_AIRDROP` | `false` | Opt in to automatic devnet/testnet funding for newly created treasuries in real payment mode |
 | `GATEWAY_HOST` | `localhost` | Gateway bind address |
 | `GATEWAY_PORT` | `8001` | Gateway port |
 | `GATEWAY_WORKERS` | `1` | Number of Uvicorn workers |
@@ -105,6 +107,28 @@ COHERE_API_KEY=...
 ### Development (Default)
 
 Local testing with simulated payments:
+
+`SolanaPaymentClient(simulate_payments=True)` initializes without live Solana
+RPC access or real SOL. `WalletManager` follows the same simulation mode,
+including explicit constructor overrides; both default to simulation when
+`SOLANALM_ENVIRONMENT=development`. Initialization still loads or creates the
+local treasury keypair, but skips connectivity, balance, and funding requests.
+Existing treasury files are loaded without rewriting them. Configure durable
+key storage if the treasury must survive a process restart; the existing default
+memory backend remains temporary.
+
+Automatic airdrops are disabled by default (`SOLANA_AUTO_AIRDROP=false`). To opt
+in for a **new** treasury in real payment mode, set `SOLANA_AUTO_AIRDROP=true`,
+select `SOLANA_NETWORK=devnet` or `testnet`, and configure the matching RPC URL.
+Simulation never automatically requests an airdrop, even with this setting
+enabled. Mainnet networks and existing treasuries are never automatically funded.
+Before automatic funding, the RPC genesis hash must match the selected public
+devnet/testnet cluster; mismatches or failed identity checks skip the airdrop.
+The explicit `request_airdrop` operation retains its devnet/testnet-only policy;
+the automatic funding flag does not prevent deliberate funding requests.
+Real payment initialization still requires RPC connectivity and performs its
+existing treasury balance check. No signing, transaction verification, or wallet
+authentication behavior is changed.
 
 ```bash
 SOLANA_NETWORK=devnet

@@ -25,6 +25,12 @@ from core.config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
+# Cluster identities published in solana-labs/solana sdk/src/genesis_config.rs.
+_AIRDROP_GENESIS_HASHES = {
+    "devnet": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    "testnet": "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY",
+}
+
 
 class WalletManager:
     """
@@ -47,12 +53,18 @@ class WalletManager:
     def __init__(
         self,
         rpc_url: Optional[str] = None,
-        key_storage: Optional[KeyStorage] = None
+        key_storage: Optional[KeyStorage] = None,
+        simulate_payments: Optional[bool] = None
     ):
         settings = get_settings()
 
         self.rpc_url = rpc_url or settings.solana_rpc_url
         self.network = settings.solana_network
+        self.simulate_payments = (
+            settings.environment.value == "development"
+            if simulate_payments is None else simulate_payments
+        )
+        self.auto_airdrop = settings.solana_auto_airdrop
         self.key_storage = key_storage or get_key_storage()
 
         self.client: Optional[AsyncClient] = None
@@ -82,15 +94,20 @@ class WalletManager:
         # Initialize RPC client
         self.client = AsyncClient(self.rpc_url)
 
-        # Test connection
         try:
-            await self.client.is_connected()
-            logger.info(f"Connected to Solana RPC: {self.rpc_url}")
-        except Exception as e:
-            raise NetworkError(self.rpc_url, str(e))
+            if not self.simulate_payments:
+                try:
+                    if not await self.client.is_connected():
+                        raise NetworkError(self.rpc_url, "Connection check failed")
+                    logger.info(f"Connected to Solana RPC: {self.rpc_url}")
+                except Exception as e:
+                    raise NetworkError(self.rpc_url, str(e)) from e
 
-        # Load or create treasury keypair
-        await self._load_treasury_keypair()
+            # Local key storage is required even when no RPC requests are made.
+            await self._load_treasury_keypair()
+        except BaseException:
+            await self.close()
+            raise
 
         self._initialized = True
         logger.info(f"Wallet manager initialized. Treasury: {self.treasury_address[:16]}...")
@@ -110,9 +127,20 @@ class WalletManager:
                     f"IMPORTANT: Fund this wallet before processing payments!"
                 )
 
-                # Request airdrop on devnet/testnet
-                if self.network in ["devnet", "testnet"]:
-                    await self.request_airdrop(2.0)
+                # Funding is an explicit opt-in and never part of simulation.
+                if (self.auto_airdrop and not self.simulate_payments
+                        and self.network in ["devnet", "testnet"]):
+                    # A configured network label must not permit funding an RPC
+                    # endpoint that actually serves mainnet or another cluster.
+                    try:
+                        genesis = str((await self.client.get_genesis_hash()).value)
+                    except Exception:
+                        logger.warning("Skipping automatic airdrop: cannot verify RPC cluster")
+                    else:
+                        if genesis == _AIRDROP_GENESIS_HASHES[self.network]:
+                            await self.request_airdrop(2.0)
+                        else:
+                            logger.warning("Skipping automatic airdrop: RPC cluster mismatch")
 
         except KeyStorageError:
             raise
@@ -123,8 +151,9 @@ class WalletManager:
         """Close RPC connection"""
         if self.client:
             await self.client.close()
-            self._initialized = False
-            logger.info("Wallet manager closed")
+            self.client = None
+        self._initialized = False
+        logger.info("Wallet manager closed")
 
     async def get_balance(self, wallet_address: str) -> float:
         """

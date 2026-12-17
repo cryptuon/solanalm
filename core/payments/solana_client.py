@@ -107,28 +107,34 @@ class SolanaPaymentClient:
         # Initialize RPC client
         self.client = AsyncClient(self.rpc_url)
 
-        # Check connection
         try:
-            connected = await self.client.is_connected()
-            if connected:
-                logger.info(f"Connected to Solana RPC: {self.rpc_url}")
-            else:
-                raise NetworkError(self.rpc_url, "Connection check failed")
-        except Exception as e:
-            raise NetworkError(self.rpc_url, str(e))
+            if not self.simulate_payments:
+                try:
+                    connected = await self.client.is_connected()
+                    if connected:
+                        logger.info(f"Connected to Solana RPC: {self.rpc_url}")
+                    else:
+                        raise NetworkError(self.rpc_url, "Connection check failed")
+                except Exception as e:
+                    raise NetworkError(self.rpc_url, str(e)) from e
 
-        # Initialize wallet manager
-        self.wallet_manager = WalletManager(rpc_url=self.rpc_url)
-        await self.wallet_manager.initialize()
-
-        if self.simulate_payments:
-            logger.warning(
-                "Payment simulation mode enabled. "
-                "Set SOLANALM_ENVIRONMENT=testnet or mainnet for real transactions."
+            # Keep the wallet on the same effective mode, including explicit overrides.
+            self.wallet_manager = WalletManager(
+                rpc_url=self.rpc_url, simulate_payments=self.simulate_payments,
             )
-        else:
-            balance = await self.wallet_manager.get_treasury_balance()
-            logger.info(f"Treasury balance: {balance:.6f} SOL")
+            await self.wallet_manager.initialize()
+
+            if self.simulate_payments:
+                logger.warning(
+                    "Payment simulation mode enabled. "
+                    "Set SOLANALM_ENVIRONMENT=testnet or mainnet for real transactions."
+                )
+            else:
+                balance = await self.wallet_manager.get_treasury_balance()
+                logger.info(f"Treasury balance: {balance:.6f} SOL")
+        except BaseException:
+            await self.close()
+            raise
 
         self._initialized = True
         logger.info("Solana payment client initialized successfully")
@@ -137,8 +143,10 @@ class SolanaPaymentClient:
         """Close the Solana client and wallet manager"""
         if self.wallet_manager:
             await self.wallet_manager.close()
+            self.wallet_manager = None
         if self.client:
             await self.client.close()
+            self.client = None
         self._initialized = False
         logger.info("Solana payment client closed")
 
