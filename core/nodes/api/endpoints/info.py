@@ -12,6 +12,8 @@ router = APIRouter(tags=["info"])
 def get_node_info_endpoint(node: Any):
     """Create info endpoint with node reference"""
 
+    router = APIRouter(tags=["info"])
+
     @router.get("/info")
     async def get_node_info() -> Dict[str, Any]:
         """Get node identity and configuration"""

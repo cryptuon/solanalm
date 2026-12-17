@@ -16,6 +16,8 @@ def get_training_endpoints(node: Any):
         """Check if node supports training"""
         return hasattr(node, 'current_round') or hasattr(node, 'training_history')
 
+    router = APIRouter(prefix="/training", tags=["training"])
+
     @router.get("/current")
     async def get_current_round() -> Dict[str, Any]:
         """Get current training round status"""

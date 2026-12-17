@@ -2,6 +2,40 @@
 
 Learn how to run different types of nodes on the SolanaLM network and earn SOL.
 
+## Operator authentication
+
+Set `NODE_ADMIN_TOKEN` in the node's environment (or its local `.env`) before
+starting it. Generate a strong random token with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` and store it securely.
+Never commit the generated value. Restart the node after changing the token.
+
+Every `/api/v1/node/*` operator request requires
+`Authorization: Bearer <token>`. Tokens must not contain whitespace. If the token
+is unset, empty, or contains whitespace, operator handlers, including control
+routes, are not mounted and requests return 401.
+This also applies in development: there is no default token or unauthenticated
+development bypass. Gateway-facing `/health`, `/inference`, and `/capabilities`
+retain their existing behavior and do not require this operator token.
+
+The `/ws/v1/node` WebSocket accepts the transport, then requires the first JSON
+message to be `{"type":"auth","token":"<token>"}` within five seconds. Until
+authentication succeeds it is not registered and receives no operator data.
+Invalid credentials, malformed messages, and timeouts close with code 1008.
+After `{"type":"authenticated"}`, clients may subscribe as before. Tokens are
+never placed in WebSocket URLs.
+
+Set the same `NODE_ADMIN_TOKEN` in the TUI process environment before running
+`python -m core.tui --node-url http://localhost:8100`. Programmatic callers may
+also pass `admin_token` to `NodeAPIClient`.
+
+The dashboard asks for the token at runtime before loading operator views. It
+stores the token in the tab's session storage, shared by its HTTP and WebSocket
+clients. Close the tab or clear session storage to remove it. Do not place the
+token in a `VITE_*` variable, static file, or distributed frontend bundle.
+Session storage is accessible to scripts on the dashboard origin; serve only
+trusted assets there. Use HTTPS/WSS when accessing operator interfaces over
+untrusted networks, and restrict access to the node port.
+
 ## Node Types Overview
 
 | Node Type | Purpose | Revenue Stream | Requirements |

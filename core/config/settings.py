@@ -9,7 +9,7 @@ import secrets
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 from pydantic_settings import BaseSettings
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from enum import Enum
 
 
@@ -39,6 +39,14 @@ class NetworkEnvironment(str, Enum):
     DEVELOPMENT = "development"
     TESTNET = "testnet"
     MAINNET = "mainnet"
+
+
+class NodeOperatorConfig(BaseSettings):
+    """Operator credentials, independent of gateway and payment settings."""
+
+    node_admin_token: Optional[SecretStr] = Field(default=None, repr=False)
+
+    model_config = {"extra": "ignore", "env_file": ".env", "case_sensitive": False}
 
 
 class SolanaLMConfig(BaseSettings):

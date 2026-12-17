@@ -12,6 +12,7 @@
   },
   "type": "module",
   "scripts": {
+    "test:operator-auth": "node --experimental-vm-modules --test tests/operator-auth.test.mjs",
     "dev": "vite",
     "build": "vue-tsc && vite build",
     "preview": "vite preview",

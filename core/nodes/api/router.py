@@ -12,12 +12,13 @@ import asyncio
 import logging
 import uuid
 
-from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse
 
 from .collectors import StatsCollector, HardwareCollector, LogCollector, EventEmitter
 from .websocket import WebSocketManager, ChannelBroadcaster
+from .auth import OperatorAuth
 from .endpoints.info import get_node_info_endpoint
 from .endpoints.stats import get_stats_endpoints
 from .endpoints.hardware import get_hardware_endpoints
@@ -51,7 +52,10 @@ class NodeAPIRouter:
         """
         self.node = node
         self.prefix = prefix
-        self.router = APIRouter(prefix=prefix)
+        self.auth = OperatorAuth()
+        self.router = APIRouter(
+            prefix=prefix, dependencies=[Depends(self.auth.require_http)],
+        )
 
         # Initialize collectors
         self.stats_collector = StatsCollector(node)
@@ -73,7 +77,18 @@ class NodeAPIRouter:
         self._tasks: List[asyncio.Task] = []
 
         # Setup routes
-        self._setup_routes()
+        if self.auth.enabled:
+            self._setup_routes()
+        else:
+            logger.warning("Node operator handlers disabled: configure NODE_ADMIN_TOKEN")
+
+            @self.router.api_route(
+                "/{path:path}",
+                methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+            )
+            async def operator_unavailable(path: str):
+                # The authentication dependency always rejects when unconfigured.
+                return None
 
         logger.info(f"NodeAPIRouter initialized with prefix: {prefix}")
 
@@ -133,17 +148,21 @@ class NodeAPIRouter:
         # Add WebSocket endpoint
         @app.websocket("/ws/v1/node")
         async def websocket_endpoint(websocket: WebSocket):
+            if not await self.auth.authenticate_websocket(websocket):
+                return
             client_id = f"ws_{uuid.uuid4().hex[:8]}"
-            await self.ws_manager.connect(websocket, client_id)
 
             try:
+                await self.ws_manager.connect(websocket, client_id)
+                await websocket.send_json({"type": "authenticated"})
                 while True:
                     data = await websocket.receive_json()
                     await self.ws_manager.handle_message(client_id, data)
             except WebSocketDisconnect:
-                await self.ws_manager.disconnect(client_id)
-            except Exception as e:
-                logger.error(f"WebSocket error for {client_id}: {e}")
+                pass
+            except Exception:
+                logger.warning("Node operator WebSocket failed")
+            finally:
                 await self.ws_manager.disconnect(client_id)
 
         # Serve Vue.js frontend
