@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime
 
 from core.models.schemas import InferenceRequest, InferenceResponse
-from core.registry.node_registry import NodeRegistry
+from core.registry.node_registry import NodeRegistry, NodeError
 from core.payments.solana_client import SolanaPaymentClient
 
 router = APIRouter(prefix="/v1", tags=["OpenAI Compatible"])
@@ -236,6 +236,8 @@ async def create_chat_completion(
 
         return chat_response
 
+    except NodeError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     except HTTPException:
         # Keep deliberate status codes (e.g. 503 "no available nodes")
         # instead of turning them into a generic 500.
@@ -305,6 +307,8 @@ async def create_completion(
 
         return completion_response
 
+    except NodeError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     except HTTPException:
         # Keep deliberate status codes (e.g. 503 "no available nodes")
         # instead of turning them into a generic 500.

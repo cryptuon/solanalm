@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 
 from core.gateway.server import app
 from core.gateway.openai_compat import init_openai_compat_router
-from core.models.schemas import NodeCapabilities, NodeType, HardwareSpecs, PricingConfig
+from core.models.schemas import (
+    NodeCapabilities, NodeType, HardwareSpecs, PricingConfig, InferenceResponse,
+)
 
 
 @pytest.fixture
@@ -32,12 +34,11 @@ def mock_registry():
 
     # Mock node finding
     mock_network_node = AsyncMock()
-    mock_response = AsyncMock()
-    mock_response.response = "Hello! How can I help you today?"
-    mock_response.tokens_generated = 10
-    mock_response.cost_sol = 0.001
-    mock_response.node_id = "test-node"
-    mock_response.processing_time = 0.5
+    mock_response = InferenceResponse(
+        request_id="test-request", model="test-model",
+        response="Hello! How can I help you today?", tokens_generated=10,
+        cost_sol=0.001, node_id="test-node", processing_time=0.5,
+    )
 
     mock_network_node.process_inference.return_value = mock_response
     registry.find_best_node.return_value = mock_network_node

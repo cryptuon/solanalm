@@ -10,13 +10,15 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 import aiohttp
 import json
+from pydantic import ValidationError
 
 from core.models.schemas import (
     NodeCapabilities,
     NodeType,
     NodeStatus,
     NetworkStats,
-    InferenceRequest
+    InferenceRequest,
+    InferenceResponse
 )
 
 logger = logging.getLogger(__name__)
@@ -278,6 +280,19 @@ class NodeRegistry:
             self.node_metrics[node_id]["health_checks_failed"] += 1
 
 
+class NodeError(Exception):
+    """An upstream failure with a safe public detail and gateway HTTP status.
+
+    Invalid replies, node HTTP errors and transport failures map to 502;
+    upstream timeouts map to 504. Upstream bodies and exception text are private.
+    """
+
+    def __init__(self, detail: str, status_code: int = 502):
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
+
+
 class NetworkNode:
     """Wrapper for interacting with a specific network node"""
 
@@ -297,20 +312,34 @@ class NetworkNode:
     def pricing(self):
         return self.capabilities.pricing
 
-    async def process_inference(self, request: InferenceRequest) -> Any:
-        """Forward inference request to this node"""
+    async def process_inference(self, request: InferenceRequest) -> InferenceResponse:
+        """Forward a JSON-compatible request and validate the node's reply."""
+        payload = request.model_dump(mode="json")
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.capabilities.endpoint_url}/inference",
-                    json=request.dict(),
+                    json=payload,
                     timeout=60
                 ) as response:
-                    if response.status == 200:
-                        return await response.json()
-                    else:
-                        raise Exception(f"Node returned status {response.status}")
+                    if response.status != 200:
+                        raise NodeError(f"Upstream node returned HTTP {response.status}")
+                    try:
+                        return InferenceResponse.model_validate(await response.json())
+                    except (ValueError, aiohttp.ContentTypeError) as exc:
+                        # ValidationError is a ValueError. Never include its inputs
+                        # or the upstream response body in public errors or logs.
+                        kind = "schema" if isinstance(exc, ValidationError) else "JSON"
+                        raise NodeError(
+                            f"Upstream node returned an invalid {kind} response"
+                        ) from exc
 
-        except Exception as e:
-            logger.error(f"Failed to process inference on node {self.node_id}: {e}")
+        except NodeError as exc:
+            logger.warning("Node inference failed: %s", exc.detail)
             raise
+        except asyncio.TimeoutError as exc:
+            logger.warning("Node inference timed out (%s)", type(exc).__name__)
+            raise NodeError("Upstream node request timed out", status_code=504) from exc
+        except aiohttp.ClientError as exc:
+            logger.warning("Node communication failed (%s)", type(exc).__name__)
+            raise NodeError("Unable to communicate with upstream node") from exc
