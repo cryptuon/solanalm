@@ -19,7 +19,7 @@ const fetchLogs = async () => {
     const response = await api.get('/api/v1/node/logs', { params });
     logs.value = response.data.logs;
   } catch (e) {
-    console.error('Failed to fetch logs:', e);
+    console.error('Failed to fetch logs');
   } finally {
     loading.value = false;
   }

@@ -18,6 +18,8 @@ def get_log_endpoints(
 ):
     """Create log and event endpoints"""
 
+    router = APIRouter(tags=["logs"])
+
     @router.get("/logs")
     async def get_logs(
         limit: int = Query(100, ge=1, le=1000),

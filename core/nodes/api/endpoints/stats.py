@@ -14,6 +14,8 @@ router = APIRouter(prefix="/stats", tags=["stats"])
 def get_stats_endpoints(stats_collector: 'StatsCollector'):
     """Create stats endpoints with collector reference"""
 
+    router = APIRouter(prefix="/stats", tags=["stats"])
+
     @router.get("")
     async def get_stats() -> Dict[str, Any]:
         """Get aggregated node statistics"""

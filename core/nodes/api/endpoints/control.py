@@ -5,7 +5,7 @@ Node control endpoints
 from datetime import datetime
 from typing import Any, Dict, Optional, TYPE_CHECKING
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from ..collectors import EventEmitter
@@ -20,14 +20,16 @@ class ControlAction(BaseModel):
 
 class PricingUpdate(BaseModel):
     """Pricing update request"""
-    per_request: Optional[float] = None
-    per_token: Optional[float] = None
-    per_training_round: Optional[float] = None
-    minimum_payment: Optional[float] = None
+    per_request: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    per_token: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    per_training_round: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    minimum_payment: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
     """Create control endpoints with node reference"""
+
+    router = APIRouter(prefix="/control", tags=["control"])
 
     @router.post("/pause")
     async def pause_node() -> Dict[str, Any]:

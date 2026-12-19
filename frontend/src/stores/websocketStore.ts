@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { useNodeStore } from './nodeStore';
 import { useMetricsStore } from './metricsStore';
+import { getOperatorToken } from '@/services/api';
 
 export const useWebSocketStore = defineStore('websocket', () => {
   const connected = ref(false);
@@ -27,25 +28,31 @@ export const useWebSocketStore = defineStore('websocket', () => {
       ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
-        connected.value = true;
         reconnecting.value = false;
-        connectionId.value = `ws_${Date.now()}`;
-
-        // Subscribe to channels
-        subscribe(['stats', 'hardware', 'events', 'training']);
+        ws?.send(JSON.stringify({ type: 'auth', token: getOperatorToken() }));
       };
 
       ws.onmessage = (event) => {
         try {
           const message = JSON.parse(event.data);
+          if (message.type === 'authenticated') {
+            connected.value = true;
+            connectionId.value = `ws_${Date.now()}`;
+            subscribe(['stats', 'hardware', 'events', 'training']);
+            return;
+          }
           handleMessage(message);
         } catch (e) {
-          console.error('Failed to parse WebSocket message:', e);
+          console.error('Failed to parse WebSocket message');
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         connected.value = false;
+        if (event.code === 1008) {
+          console.error('Operator authentication failed. Re-enter NODE_ADMIN_TOKEN.');
+          return;
+        }
         scheduleReconnect();
       };
 
@@ -65,6 +72,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
     }
 
     if (ws) {
+      ws.onclose = null;
       ws.close();
       ws = null;
     }

@@ -39,7 +39,7 @@ export const useMetricsStore = defineStore('metrics', () => {
       const response = await api.get('/api/v1/node/stats');
       stats.value = response.data;
     } catch (e) {
-      console.error('Failed to fetch stats:', e);
+      console.error('Failed to fetch stats');
     } finally {
       loading.value = false;
     }
@@ -50,7 +50,7 @@ export const useMetricsStore = defineStore('metrics', () => {
       const response = await api.get('/api/v1/node/stats/earnings/summary');
       return response.data;
     } catch (e) {
-      console.error('Failed to fetch earnings:', e);
+      console.error('Failed to fetch earnings');
       return null;
     }
   }

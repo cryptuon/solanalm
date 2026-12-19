@@ -14,6 +14,8 @@ router = APIRouter(prefix="/hardware", tags=["hardware"])
 def get_hardware_endpoints(hardware_collector: 'HardwareCollector'):
     """Create hardware endpoints with collector reference"""
 
+    router = APIRouter(prefix="/hardware", tags=["hardware"])
+
     @router.get("")
     async def get_hardware() -> Dict[str, Any]:
         """Get current hardware utilization"""

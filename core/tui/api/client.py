@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 import asyncio
 import json
 import logging
+import os
 
 import aiohttp
 
@@ -72,7 +73,7 @@ class NodeInfo:
 class NodeAPIClient:
     """Async client for communicating with Node API"""
 
-    def __init__(self, node_url: str):
+    def __init__(self, node_url: str, admin_token: Optional[str] = None):
         self.node_url = node_url.rstrip('/')
         self.api_base = f"{self.node_url}/api/v1/node"
         self.ws_url = f"{self.node_url.replace('http', 'ws')}/ws/v1/node"
@@ -81,6 +82,16 @@ class NodeAPIClient:
         self._ws_task: Optional[asyncio.Task] = None
         self._ws_handlers: Dict[str, List[Callable]] = {}
         self._connected = False
+        self._admin_token = admin_token if admin_token is not None else os.getenv("NODE_ADMIN_TOKEN", "")
+
+    def _operator_headers(self) -> Dict[str, str]:
+        return {"Authorization": f"Bearer {self._admin_token}"} if self._admin_token else {}
+
+    @staticmethod
+    def _check_auth_response(resp) -> None:
+        if resp.status == 401:
+            logger.warning("Operator authentication failed; configure NODE_ADMIN_TOKEN")
+            raise PermissionError("Operator authentication failed; configure NODE_ADMIN_TOKEN")
 
     async def connect(self) -> None:
         """Establish connection to node API"""
@@ -120,7 +131,10 @@ class NodeAPIClient:
         """Get node information"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/info") as resp:
+            async with session.get(
+                f"{self.api_base}/info", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     return NodeInfo(
@@ -133,15 +147,18 @@ class NodeAPIClient:
                         uptime_seconds=data.get("uptime_seconds", 0.0),
                         supported_models=data.get("supported_models", []),
                     )
-        except Exception as e:
-            logger.error(f"Failed to get node info: {e}")
+        except Exception:
+            logger.error("Failed to get node info")
         return NodeInfo()
 
     async def get_health(self) -> NodeHealth:
         """Get node health status"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/health") as resp:
+            async with session.get(
+                f"{self.api_base}/health", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     return NodeHealth(
@@ -154,15 +171,18 @@ class NodeAPIClient:
                         model=data.get("model", "unknown"),
                         stats=data.get("stats", {}),
                     )
-        except Exception as e:
-            logger.error(f"Failed to get health: {e}")
+        except Exception:
+            logger.error("Failed to get health")
         return NodeHealth()
 
     async def get_stats(self) -> NodeStats:
         """Get node statistics"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/stats") as resp:
+            async with session.get(
+                f"{self.api_base}/stats", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     return NodeStats(
@@ -177,15 +197,18 @@ class NodeAPIClient:
                         pending_earnings_sol=data.get("pending_earnings_sol", 0.0),
                         uptime_seconds=data.get("uptime_seconds", 0.0),
                     )
-        except Exception as e:
-            logger.error(f"Failed to get stats: {e}")
+        except Exception:
+            logger.error("Failed to get stats")
         return NodeStats()
 
     async def get_hardware(self) -> HardwareMetrics:
         """Get hardware metrics"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/hardware") as resp:
+            async with session.get(
+                f"{self.api_base}/hardware", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     cpu = data.get("cpu", {})
@@ -204,8 +227,8 @@ class NodeAPIClient:
                         gpu_memory_total_gb=gpu.get("memory_total_gb"),
                         storage_percent=storage.get("percent", 0.0),
                     )
-        except Exception as e:
-            logger.error(f"Failed to get hardware metrics: {e}")
+        except Exception:
+            logger.error("Failed to get hardware metrics")
         return HardwareMetrics()
 
     async def get_logs(
@@ -223,46 +246,60 @@ class NodeAPIClient:
             params["search"] = search
 
         try:
-            async with session.get(f"{self.api_base}/logs", params=params) as resp:
+            async with session.get(
+                f"{self.api_base}/logs", params=params,
+                headers=self._operator_headers(), allow_redirects=False,
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     return data.get("logs", [])
-        except Exception as e:
-            logger.error(f"Failed to get logs: {e}")
+        except Exception:
+            logger.error("Failed to get logs")
         return []
 
     async def get_events(self, limit: int = 50) -> List[Dict[str, Any]]:
         """Get events"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/events", params={"limit": limit}) as resp:
+            async with session.get(
+                f"{self.api_base}/events", params={"limit": limit},
+                headers=self._operator_headers(), allow_redirects=False,
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     data = await resp.json()
                     return data.get("events", [])
-        except Exception as e:
-            logger.error(f"Failed to get events: {e}")
+        except Exception:
+            logger.error("Failed to get events")
         return []
 
     async def get_earnings_summary(self) -> Dict[str, Any]:
         """Get earnings summary"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/stats/earnings/summary") as resp:
+            async with session.get(
+                f"{self.api_base}/stats/earnings/summary", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     return await resp.json()
-        except Exception as e:
-            logger.error(f"Failed to get earnings: {e}")
+        except Exception:
+            logger.error("Failed to get earnings")
         return {}
 
     async def get_training_current(self) -> Dict[str, Any]:
         """Get current training round (for training nodes)"""
         session = await self._ensure_session()
         try:
-            async with session.get(f"{self.api_base}/training/current") as resp:
+            async with session.get(
+                f"{self.api_base}/training/current", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 if resp.status == 200:
                     return await resp.json()
-        except Exception as e:
-            logger.debug(f"Training endpoint not available: {e}")
+        except Exception:
+            logger.debug("Training endpoint not available")
         return {"active": False}
 
     # Control Methods
@@ -271,30 +308,39 @@ class NodeAPIClient:
         """Pause the node"""
         session = await self._ensure_session()
         try:
-            async with session.post(f"{self.api_base}/control/pause") as resp:
+            async with session.post(
+                f"{self.api_base}/control/pause", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 return resp.status == 200
-        except Exception as e:
-            logger.error(f"Failed to pause node: {e}")
+        except Exception:
+            logger.error("Failed to pause node")
         return False
 
     async def resume_node(self) -> bool:
         """Resume the node"""
         session = await self._ensure_session()
         try:
-            async with session.post(f"{self.api_base}/control/resume") as resp:
+            async with session.post(
+                f"{self.api_base}/control/resume", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 return resp.status == 200
-        except Exception as e:
-            logger.error(f"Failed to resume node: {e}")
+        except Exception:
+            logger.error("Failed to resume node")
         return False
 
     async def restart_node(self) -> bool:
         """Request node restart"""
         session = await self._ensure_session()
         try:
-            async with session.post(f"{self.api_base}/control/restart") as resp:
+            async with session.post(
+                f"{self.api_base}/control/restart", headers=self._operator_headers(), allow_redirects=False
+            ) as resp:
+                self._check_auth_response(resp)
                 return resp.status == 200
-        except Exception as e:
-            logger.error(f"Failed to restart node: {e}")
+        except Exception:
+            logger.error("Failed to restart node")
         return False
 
     # WebSocket Methods
@@ -318,6 +364,10 @@ class NodeAPIClient:
             try:
                 async with session.ws_connect(self.ws_url) as ws:
                     self.ws = ws
+                    await ws.send_json({"type": "auth", "token": self._admin_token})
+                    message = await ws.receive_json(timeout=10)
+                    if message.get("type") != "authenticated":
+                        raise PermissionError("Operator WebSocket authentication failed")
                     logger.info("WebSocket connected")
 
                     # Subscribe to channels
@@ -347,8 +397,8 @@ class NodeAPIClient:
                         elif msg.type == aiohttp.WSMsgType.ERROR:
                             break
 
-            except Exception as e:
-                logger.warning(f"WebSocket connection failed: {e}")
+            except Exception:
+                logger.warning("WebSocket connection failed")
 
             if self._connected:
                 await asyncio.sleep(5)  # Reconnect delay

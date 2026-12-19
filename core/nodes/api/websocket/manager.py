@@ -10,6 +10,7 @@ import json
 import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,8 @@ class WebSocketManager:
 
     async def connect(self, websocket: WebSocket, client_id: str) -> None:
         """Accept and register a new WebSocket connection"""
-        await websocket.accept()
+        if websocket.application_state != WebSocketState.CONNECTED:
+            await websocket.accept()
         async with self._lock:
             self.connections[client_id] = websocket
         logger.info(f"WebSocket client connected: {client_id}")
