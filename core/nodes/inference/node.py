@@ -285,7 +285,7 @@ class InferenceNode:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.gateway_url}/nodes/register",
-                    json=capabilities.dict()
+                    json=capabilities.model_dump(mode="json")
                 ) as response:
                     if response.status == 200:
                         logger.info(f"Successfully registered with gateway")

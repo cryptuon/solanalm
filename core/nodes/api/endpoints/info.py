@@ -60,8 +60,8 @@ def get_node_info_endpoint(node: Any):
         if hasattr(node, 'get_node_capabilities'):
             try:
                 caps = await node.get_node_capabilities()
-                if hasattr(caps, 'dict'):
-                    return caps.dict()
+                if hasattr(caps, 'model_dump'):
+                    return caps.model_dump(mode="json")
                 return caps
             except Exception:
                 pass
@@ -85,8 +85,8 @@ def get_node_info_endpoint(node: Any):
             "per_training_round": 0.0,
             "minimum_payment": 0.0005,
         })
-        if hasattr(pricing, 'dict'):
-            pricing = pricing.dict()
+        if hasattr(pricing, 'model_dump'):
+            pricing = pricing.model_dump(mode="json")
 
         return {
             "node_id": getattr(node, 'node_id', 'unknown'),
