@@ -2,6 +2,14 @@
 
 The SolanaLM Gateway provides a REST API for all network operations.
 
+For inference routed to network nodes, `POST /inference`,
+`POST /v1/chat/completions`, and `POST /v1/completions` validate node replies
+against the existing inference response schema. Malformed JSON, invalid or
+missing response fields, unsuccessful node HTTP statuses, and connection
+failures return HTTP 502 with a sanitized `detail` message. Upstream request
+timeouts return HTTP 504. Node response bodies and connection details are not
+included in these errors; no available node continues to return HTTP 503.
+
 ## Base URL
 
 ```

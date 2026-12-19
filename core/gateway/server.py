@@ -17,7 +17,7 @@ import asyncio
 import logging
 import uvicorn
 
-from core.registry.node_registry import NodeRegistry
+from core.registry.node_registry import NodeRegistry, NodeError
 from core.payments.solana_client import SolanaPaymentClient
 from core.gateway.openai_compat import router as openai_router, init_openai_compat_router
 from core.privacy.onion_routing import PrivateInferenceGateway
@@ -215,8 +215,13 @@ async def inference_request(request: InferenceRequest):
 
         return response
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Inference request failed: {str(e)}")
+        if isinstance(e, NodeError):
+            logger.warning("Inference request failed: %s", e.detail)
+        else:
+            logger.error(f"Inference request failed: {str(e)}")
 
         # Update failure metrics
         if node:
@@ -226,6 +231,8 @@ async def inference_request(request: InferenceRequest):
                 success=False
             )
 
+        if isinstance(e, NodeError):
+            raise HTTPException(status_code=e.status_code, detail=e.detail) from e
         raise HTTPException(status_code=500, detail=str(e))
 
 
