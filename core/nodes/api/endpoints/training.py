@@ -78,8 +78,8 @@ def get_training_endpoints(node: Any):
         for i, round_data in enumerate(history):
             if isinstance(round_data, dict):
                 rounds.append(round_data)
-            elif hasattr(round_data, 'dict'):
-                rounds.append(round_data.dict())
+            elif hasattr(round_data, 'model_dump'):
+                rounds.append(round_data.model_dump(mode="json"))
 
         # Apply pagination
         paginated = rounds[offset:offset + limit]

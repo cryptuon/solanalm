@@ -2,7 +2,7 @@
 Data models and schemas for SolanaLM network
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List, Dict, Any, Union
 from enum import Enum
 from datetime import datetime
@@ -67,7 +67,8 @@ class HardwareSpecs(BaseModel):
     gpu_memory_gb: Optional[int] = None
     cpu_cores: int = Field(..., ge=1)
     ram_gb: int = Field(..., ge=4)
-    storage_gb: int = Field(..., ge=100)
+    # Capacity is positive; model-hosting minimums depend on the node's role.
+    storage_gb: int = Field(..., ge=1)
     network_speed_mbps: int = Field(..., ge=10)
 
 
@@ -111,6 +112,15 @@ class NodeCapabilities(BaseModel):
     # Registration info
     registered_at: datetime = Field(default_factory=datetime.utcnow)
     last_seen: datetime = Field(default_factory=datetime.utcnow)
+
+    @model_validator(mode="after")
+    def validate_storage_for_node_type(self) -> "NodeCapabilities":
+        """Proxies store no model weights; other roles retain the storage minimum."""
+        if self.node_type != NodeType.PROXY and self.hardware.storage_gb < 100:
+            raise ValueError(
+                "Inference, training and hybrid nodes require at least 100 GiB of storage"
+            )
+        return self
 
 
 class TrainingRound(BaseModel):

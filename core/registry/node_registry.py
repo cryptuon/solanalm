@@ -303,7 +303,7 @@ class NetworkNode:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.capabilities.endpoint_url}/inference",
-                    json=request.dict(),
+                    json=request.model_dump(mode="json"),
                     timeout=60
                 ) as response:
                     if response.status == 200:

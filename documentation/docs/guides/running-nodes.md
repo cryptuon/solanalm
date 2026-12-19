@@ -2,6 +2,13 @@
 
 Learn how to run different types of nodes on the SolanaLM network and earn SOL.
 
+Node registration sends JSON-compatible capabilities, including ISO 8601
+timestamps, enum values, hardware, and pricing. Inference, training, and hybrid
+capabilities retain the 100 GiB minimum storage capacity for local model weights.
+Proxy capabilities require positive storage capacity instead, since API proxies
+do not store those weights. Proxy nodes report the measured total capacity of
+their working filesystem in whole GiB, rather than a fixed storage estimate.
+
 ## Operator authentication
 
 Set `NODE_ADMIN_TOKEN` in the node's environment (or its local `.env`) before

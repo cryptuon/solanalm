@@ -15,6 +15,7 @@ import aiohttp
 from fastapi import FastAPI, HTTPException
 import uvicorn
 import os
+import shutil
 
 from core.models.schemas import (
     InferenceRequest,
@@ -323,7 +324,9 @@ class ProxyNode:
         hardware = HardwareSpecs(
             cpu_cores=2,
             ram_gb=4,
-            storage_gb=50,
+            # Report actual capacity of the node's working filesystem. Unlike
+            # model-hosting nodes, proxies do not need storage for model weights.
+            storage_gb=shutil.disk_usage(os.getcwd()).total // (1024**3),
             network_speed_mbps=1000  # High bandwidth for API calls
         )
 
@@ -340,7 +343,7 @@ class ProxyNode:
             endpoint_url=f"http://{self.host}:{self.port}",
             hardware=hardware,
             pricing=pricing,
-            supported_models=self.available_models,
+            supported_models=self.available_models or list(self.api_configs),
             max_concurrent_requests=10,  # Can handle more concurrent API calls
             status=NodeStatus.ONLINE if self.is_ready else NodeStatus.OFFLINE,
             total_requests_served=self.stats["requests_served"],
@@ -362,7 +365,7 @@ class ProxyNode:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.gateway_url}/nodes/register",
-                    json=capabilities.dict()
+                    json=capabilities.model_dump(mode="json")
                 ) as response:
                     if response.status == 200:
                         self.gateway_connected = True
