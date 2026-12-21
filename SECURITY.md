@@ -2,10 +2,10 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately. **Do not open a public issue, discussion or pull request.**
+SolanaLM is pre-launch. Security findings are tracked in **public issues** on purpose, so that fixes and discussion stay visible.
 
-1. **Preferred:** use GitHub private vulnerability reporting. Go to the [Security tab](https://github.com/cryptuon/solanalm/security) and choose **Report a vulnerability**.
-2. **Fallback:** email **contact@cryptuon.com** with "SolanaLM security" in the subject.
+1. **Default:** open an issue with the `security` label: https://github.com/cryptuon/solanalm/issues/new
+2. **If a finding must stay private** (for example, it affects a deployment someone else runs), use **[Report a vulnerability](https://github.com/cryptuon/solanalm/security/advisories/new)** instead, or email **contact@cryptuon.com** with the subject line `SECURITY: solanalm`.
 
 Expect an initial acknowledgement within 48 hours.
 
@@ -28,7 +28,7 @@ Known design gaps that are already public and tracked (no need to report them ag
 
 We'll work with you to understand the issue, assess severity, and prepare a fix. We ask that you:
 
-- Give a reasonable window for a fix to land before any public disclosure
+- If you reported privately, give a reasonable window for a fix to land before disclosing it publicly
 - Avoid testing against shared infrastructure, third-party services, or other users' data, and never against mainnet funds
 - Don't use the vulnerability beyond what's needed to demonstrate it
 

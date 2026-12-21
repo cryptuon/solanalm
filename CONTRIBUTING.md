@@ -74,6 +74,12 @@ Tests must run offline: no real Solana RPC, no model downloads, no funded wallet
 - Org-wide guidelines: https://github.com/cryptuon/.github/blob/main/CONTRIBUTING.md
 - Code of conduct: https://github.com/cryptuon/.github/blob/main/CODE_OF_CONDUCT.md
 
+## Releasing
+
+Maintainers only. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading, bump the version in `pyproject.toml`, and merge that to `main`.
+Then tag the merge commit `vX.Y.Z` and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+The release workflow creates the GitHub Release with that `CHANGELOG.md` section as its notes, and fails if the section is missing.
+
 ## Questions
 
 Ask in [Discussions › Q&A](https://github.com/cryptuon/solanalm/discussions/categories/q-a), or open an issue if you're unsure about:
@@ -83,4 +89,4 @@ Ask in [Discussions › Q&A](https://github.com/cryptuon/solanalm/discussions/ca
 - Architecture or design decisions
 - Whether a feature is planned
 
-Reaching the maintainers privately: **contact@cryptuon.com**. Security reports: see [SECURITY.md](SECURITY.md).
+Reaching the maintainers privately: **contact@cryptuon.com**. Security findings go in public issues with the `security` label (they are public on purpose while the project is pre-launch); see [SECURITY.md](SECURITY.md) for the private option.
