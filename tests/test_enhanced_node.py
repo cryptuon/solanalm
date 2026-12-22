@@ -179,7 +179,8 @@ async def test_compatible_gateway_round_trip(compatible_node, upstream, monkeypa
         ) as client:
             result = await client.post(url, json=json)
         result.raise_for_status()
-        assert result.json()["cost_sol"] == pytest.approx(0.001 + 12 * 0.0001)
+        # Gateway-routed requests report the prepaid ceiling: max_tokens=16, not the 12 used.
+        assert result.json()["cost_sol"] == pytest.approx(0.001 + 16 * 0.0001)
         yield MagicMock(status=200, json=AsyncMock(return_value=result.json()))
 
     with patch("aiohttp.ClientSession.post", forward):

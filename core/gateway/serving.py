@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from core.models.schemas import InferenceRequest, InferenceResponse
 from core.payments.exceptions import InvalidWalletAddressError
+from core.payments.pricing import NodeInferenceRequest, quote
 from core.payments.solana_client import SolanaPaymentClient
 from core.registry.node_registry import NetworkNode, NodeRegistry, NodeError
 
@@ -14,13 +15,21 @@ logger = logging.getLogger(__name__)
 
 async def charge(
     request: InferenceRequest, node: NetworkNode, payment_client: SolanaPaymentClient
-) -> None:
+) -> NodeInferenceRequest:
+    """Prepay the ceiling and return the request to forward to the node.
+
+    The pricing is snapshotted once, so a price update during payment applies
+    only to later requests. Actual usage reconciliation belongs to #48.
+    """
+    pricing = node.pricing
+    forwarded = NodeInferenceRequest(**request.model_dump(), pricing_snapshot=pricing)
     await payment_client.process_payment(
         from_wallet=request.wallet_address,
         to_wallet=node.wallet_address,
-        amount=node.pricing.per_request,
+        amount=quote(pricing, request.max_tokens),
         metadata={"request_id": request.request_id},
     )
+    return forwarded
 
 
 async def serve(
@@ -44,7 +53,7 @@ async def serve(
                 status_code=503, detail="No available nodes for requested model"
             )
 
-        await charge(request, node, payment_client)
+        forwarded = await charge(request, node, payment_client)
     except HTTPException:
         raise
     except InvalidWalletAddressError as exc:
@@ -55,7 +64,7 @@ async def serve(
         raise HTTPException(status_code=500, detail="Inference request failed") from exc
 
     try:
-        result = await node.process_inference(request)
+        result = await node.process_inference(forwarded)
         response = InferenceResponse.model_validate(result)
     except Exception as exc:
         if isinstance(exc, NodeError):

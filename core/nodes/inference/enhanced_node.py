@@ -35,6 +35,8 @@ except ImportError:
 from fastapi import FastAPI, HTTPException
 import uvicorn
 
+from core.config.settings import PricingSettings
+from core.payments.pricing import NodeInferenceRequest, inference_cost
 from core.models.schemas import (
     InferenceRequest,
     InferenceResponse,
@@ -75,6 +77,8 @@ class EnhancedInferenceNode:
         host: str = "0.0.0.0",
         port: int = 8100,
         base_url: Optional[str] = None,
+        price_per_request: Optional[float] = None,
+        price_per_token: Optional[float] = None,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
@@ -87,6 +91,8 @@ class EnhancedInferenceNode:
         self.base_url = (base_url or "").rstrip("/")
         self.host = host
         self.port = port
+        settings = PricingSettings()
+        self.pricing_config: PricingConfig = settings.pricing(price_per_request, price_per_token)
 
         # Backend-specific components
         self.tokenizer = None
@@ -131,7 +137,7 @@ class EnhancedInferenceNode:
             }
 
         @self.app.post("/inference")
-        async def inference_endpoint(request: InferenceRequest):
+        async def inference_endpoint(request: NodeInferenceRequest):
             return await self.process_inference(request)
 
     async def initialize(self):
@@ -254,6 +260,7 @@ class EnhancedInferenceNode:
 
     async def _process_inference(self, request: InferenceRequest) -> InferenceResponse:
         """Run one admitted inference request (a concurrency slot is held)."""
+        pricing = self.pricing_config
         start_time = time.time()
         usage = None
 
@@ -290,7 +297,7 @@ class EnhancedInferenceNode:
                 tokens_generated=tokens_generated,
                 usage=usage,
                 processing_time=processing_time,
-                cost_sol=0.001 + (tokens_generated * 0.0001),
+                cost_sol=inference_cost(request, pricing, tokens_generated),
                 node_id=self.node_id,
             )
 
@@ -432,7 +439,7 @@ class EnhancedInferenceNode:
             wallet_address=self.wallet_address,
             endpoint_url=endpoint.rstrip("/"),
             hardware=HardwareSpecs(**specs),
-            pricing=PricingConfig(per_request=0.001, per_token=0.0001),
+            pricing=self.pricing_config,
             supported_models=[self.model_name],
             max_concurrent_requests=self.max_concurrent_requests,
         )

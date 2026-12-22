@@ -67,6 +67,16 @@ class NodeRegistry:
                 "address the gateway can reach."
             )
 
+        # A pricing refresh from the same node must preserve its history.
+        previous = self.nodes.get(node_id)
+        if (
+            previous
+            and previous.endpoint_url == capabilities.endpoint_url
+            and previous.wallet_address == capabilities.wallet_address
+        ):
+            self.nodes[node_id] = capabilities
+            return node_id
+
         # Initialize metrics
         self.node_metrics[node_id] = {
             "total_requests": 0,
