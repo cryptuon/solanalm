@@ -12,6 +12,8 @@ from pydantic_settings import BaseSettings
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from enum import Enum
 
+from core.models.schemas import PricingConfig
+
 
 def read_secret_file(env_var_name: str, default: Optional[str] = None) -> Optional[str]:
     """
@@ -239,7 +241,32 @@ class SolanaLMConfig(BaseSettings):
     model_config = {"extra": "ignore", "env_file": ".env", "case_sensitive": False}
 
 
-class NodeConfig(BaseSettings):
+class PricingSettings(BaseSettings):
+    price_per_request: float = 0.001
+    price_per_token: float = 0.0001
+    minimum_payment: float = 0.0005
+
+    model_config = {"extra": "ignore", "env_file": ".env"}
+
+    def pricing(
+        self, per_request: float | None = None, per_token: float | None = None
+    ) -> PricingConfig:
+        return PricingConfig(
+            per_request=self.price_per_request if per_request is None else per_request,
+            per_token=self.price_per_token if per_token is None else per_token,
+            minimum_payment=self.minimum_payment,
+        )
+
+
+class ProxyPricingSettings(PricingSettings):
+    price_per_request: float = 0.01
+    price_per_token: float = 0.0005
+    minimum_payment: float = 0.005
+    sol_usd_rate: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    proxy_markup: float = Field(default=2.0, ge=0, allow_inf_nan=False)
+
+
+class NodeConfig(PricingSettings):
     """Configuration for individual nodes"""
 
     # Node Identity
@@ -266,11 +293,6 @@ class NodeConfig(BaseSettings):
         env="SUPPORTED_MODELS",
         description="Comma-separated list of supported models"
     )
-
-    # Pricing
-    price_per_request: float = Field(default=0.001, env="PRICE_PER_REQUEST")
-    price_per_token: float = Field(default=0.0001, env="PRICE_PER_TOKEN")
-    minimum_payment: float = Field(default=0.0005, env="MINIMUM_PAYMENT")
 
     model_config = {"extra": "ignore", "env_file": ".env", "case_sensitive": False}
 

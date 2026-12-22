@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends
 
+from core.config.settings import PricingSettings
+
 router = APIRouter(tags=["info"])
 
 
@@ -79,12 +81,7 @@ def get_node_info_endpoint(node: Any):
             except Exception:
                 pass
 
-        pricing = getattr(node, 'pricing_config', {
-            "per_request": 0.001,
-            "per_token": 0.0001,
-            "per_training_round": 0.0,
-            "minimum_payment": 0.0005,
-        })
+        pricing = getattr(node, "pricing_config", None) or PricingSettings().pricing()
         if hasattr(pricing, 'model_dump'):
             pricing = pricing.model_dump(mode="json")
 

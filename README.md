@@ -72,8 +72,15 @@ flowchart LR
 ```
 
 A request carries the caller's wallet (today passed as the API key). The gateway picks a node by score from the
-registry, forwards the request, and charges the wallet per request through the payment client, which simulates the
-transfer unless real-SOL mode is enabled.
+registry. For `POST /inference`, the gateway charges the ceiling `per_request + per_token * max_tokens` in SOL
+before forwarding the request. The node reports that same ceiling as `cost_sol`, even if generation ends early.
+Unused tokens are not refunded ([#48](https://github.com/cryptuon/solanalm/issues/48)). Transfers are simulated
+unless real-SOL mode is enabled. Direct node calls report the cost of actual completion tokens.
+
+Operators can set `PRICE_PER_REQUEST` and `PRICE_PER_TOKEN` or override them with `--price-per-request` and
+`--price-per-token`. Authenticated updates at `POST /api/v1/node/control/update-pricing` apply to subsequent
+requests until restart. Proxies use the same advertised fees. Setting `SOL_USD_RATE` enables separate reporting
+of provider costs in SOL with `PROXY_MARKUP` applied.
 
 ## Features
 

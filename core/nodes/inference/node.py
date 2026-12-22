@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException
 import uvicorn
 import aiohttp
 
+from core.config.settings import PricingSettings
+from core.payments.pricing import NodeInferenceRequest, inference_cost
 from core.models.schemas import (
     InferenceRequest,
     InferenceResponse,
@@ -47,6 +49,8 @@ class InferenceNode:
         port: int = 8100,
         public_url: Optional[str] = None,
         advertise_host: Optional[str] = None,
+        price_per_request: Optional[float] = None,
+        price_per_token: Optional[float] = None,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
@@ -54,6 +58,8 @@ class InferenceNode:
         self.model_name = model_name
         self.host = host
         self.port = port
+        settings = PricingSettings()
+        self.pricing_config: PricingConfig = settings.pricing(price_per_request, price_per_token)
 
         # Address registered with the gateway. The bind host above may be a
         # wildcard, which is not a reachable endpoint for the gateway.
@@ -129,7 +135,7 @@ class InferenceNode:
             }
 
         @self.app.post("/inference", response_model=InferenceResponse)
-        async def inference_endpoint(request: InferenceRequest):
+        async def inference_endpoint(request: NodeInferenceRequest):
             return await self.process_inference(request)
 
         @self.app.get("/capabilities")
@@ -220,6 +226,7 @@ class InferenceNode:
 
     async def _process_inference(self, request: InferenceRequest) -> InferenceResponse:
         """Run one admitted inference request (a concurrency slot is held)."""
+        pricing = self.pricing_config
         start_time = time.time()
         prompt_tokens = 0
 
@@ -246,8 +253,7 @@ class InferenceNode:
             self.stats["total_tokens_generated"] += tokens_generated
             self.stats["total_processing_time"] += processing_time
 
-            # Calculate cost (simple pricing for now)
-            cost_sol = 0.001 + (tokens_generated * 0.0001)
+            cost_sol = inference_cost(request, pricing, tokens_generated)
 
             # Record request with NodeAPIRouter for dashboard
             await self.node_api.record_request(
@@ -321,19 +327,13 @@ class InferenceNode:
                 network_speed_mbps=100
             )
 
-        pricing = PricingConfig(
-            per_request=0.001,
-            per_token=0.0001,
-            minimum_payment=0.0005
-        )
-
         return NodeCapabilities(
             node_id=self.node_id,
             node_type=NodeType.INFERENCE,
             wallet_address=self.wallet_address,
             endpoint_url=self.endpoint_url,
             hardware=hardware,
-            pricing=pricing,
+            pricing=self.pricing_config,
             supported_models=[self.model_name],
             max_concurrent_requests=self.max_concurrent_requests,
             status=NodeStatus.ONLINE if self.is_ready else NodeStatus.OFFLINE,
@@ -423,6 +423,8 @@ async def main():
         help="Host advertised to the gateway (overrides ADVERTISE_HOST)",
     )
 
+    parser.add_argument("--price-per-request", type=float, help="Base fee in SOL")
+    parser.add_argument("--price-per-token", type=float, help="SOL per completion token")
     args = parser.parse_args()
 
     # Create and initialize node
@@ -430,6 +432,8 @@ async def main():
         node_id=args.node_id,
         wallet_address=args.wallet,
         gateway_url=args.gateway,
+        price_per_request=args.price_per_request,
+        price_per_token=args.price_per_token,
         model_name=args.model,
         port=args.port,
         public_url=args.public_url,

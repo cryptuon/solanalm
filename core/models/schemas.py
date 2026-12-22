@@ -74,8 +74,10 @@ class HardwareSpecs(BaseModel):
 
 class PricingConfig(BaseModel):
     """Pricing configuration for node services"""
-    per_request: float = Field(..., description="SOL per inference request")
-    per_token: float = Field(..., description="SOL per generated token")
+    model_config = {"frozen": True, "allow_inf_nan": False}
+
+    per_request: float = Field(..., ge=0, description="SOL per inference request")
+    per_token: float = Field(..., ge=0, description="SOL per completion token")
     per_training_round: float = Field(default=0.0, description="SOL per training round")
     minimum_payment: float = Field(default=0.001, description="Minimum SOL payment")
 

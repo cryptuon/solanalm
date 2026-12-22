@@ -28,7 +28,7 @@ def setup_logging():
     )
 
 
-async def run_inference_node(config):
+async def run_inference_node(config, **pricing):
     """Run an inference node"""
     node = InferenceNode(
         node_id=config.node_id,
@@ -36,32 +36,34 @@ async def run_inference_node(config):
         gateway_url=config.gateway_url,
         model_name=config.model_name,
         host=config.node_host,
-        port=config.node_port
+        port=config.node_port,
+        **pricing,
     )
 
     await node.initialize()
     await node.run()
 
 
-async def run_proxy_node(config):
+async def run_proxy_node(config, **pricing):
     """Run a proxy node"""
     node = ProxyNode(
         node_id=config.node_id,
         wallet_address=config.wallet_address,
         gateway_url=config.gateway_url,
         host=config.node_host,
-        port=config.node_port
+        port=config.node_port,
+        **pricing,
     )
 
     await node.initialize()
     await node.run()
 
 
-async def run_hybrid_node(config):
+async def run_hybrid_node(config, **pricing):
     """Run a hybrid node (inference + training)"""
     # TODO: Implement hybrid node that can switch between modes
     logging.warning("Hybrid nodes not yet implemented, falling back to inference mode")
-    await run_inference_node(config)
+    await run_inference_node(config, **pricing)
 
 
 async def run_training_node(config):
@@ -83,6 +85,8 @@ async def main():
     parser.add_argument("--wallet", help="Wallet address (overrides env var)")
     parser.add_argument("--port", type=int, help="Port to run on (overrides env var)")
 
+    parser.add_argument("--price-per-request", type=float, help="Base fee in SOL")
+    parser.add_argument("--price-per-token", type=float, help="SOL per completion token")
     args = parser.parse_args()
 
     setup_logging()
@@ -91,6 +95,10 @@ async def main():
     try:
         # Load configuration
         config = get_node_config()
+        pricing = {
+            "price_per_request": args.price_per_request,
+            "price_per_token": args.price_per_token,
+        }
 
         # Override with command line arguments
         if args.node_id:
@@ -107,13 +115,13 @@ async def main():
 
         # Run the appropriate node type
         if args.type == "inference":
-            await run_inference_node(config)
+            await run_inference_node(config, **pricing)
         elif args.type == "proxy":
-            await run_proxy_node(config)
+            await run_proxy_node(config, **pricing)
         elif args.type == "training":
             await run_training_node(config)
         elif args.type == "hybrid":
-            await run_hybrid_node(config)
+            await run_hybrid_node(config, **pricing)
 
     except KeyboardInterrupt:
         logger.info("Node shutdown requested")

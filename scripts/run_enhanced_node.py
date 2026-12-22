@@ -13,6 +13,7 @@ import os
 # Add core to Python path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from core.config.settings import PricingSettings
 from core.nodes.inference.enhanced_node import (
     EnhancedInferenceNode,
     ModelBackend,
@@ -37,6 +38,9 @@ async def main():
     parser.add_argument("--wallet", required=True, help="Solana wallet address")
     parser.add_argument("--gateway", default="http://localhost:8001", help="Gateway URL")
     parser.add_argument("--port", type=int, default=8100, help="Node port")
+
+    parser.add_argument("--price-per-request", type=float, help="Base fee in SOL")
+    parser.add_argument("--price-per-token", type=float, help="SOL per completion token")
 
     # Backend-specific arguments
     parser.add_argument("--model", help="Model name or path")
@@ -127,6 +131,8 @@ async def main():
                 port=args.port
             )
             await node.initialize()
+
+        node.pricing_config = PricingSettings().pricing(args.price_per_request, args.price_per_token)
 
         # Run the node
         logger.info(f"Node {args.node_id} ready on port {args.port}")
