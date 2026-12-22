@@ -14,6 +14,7 @@ services:
     volumes:
       - ./config:/app/config
       - ./data:/app/data
+    # Mock demo gateway (canned responses), not the real gateway (uvicorn core.gateway.server:app).
     command: ["python3", "scripts/run_gateway.py"]
     depends_on:
       - redis
