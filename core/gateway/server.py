@@ -18,6 +18,7 @@ import logging
 import uvicorn
 
 from core.registry.node_registry import NodeRegistry
+from core.payments.pricing import NodeInferenceRequest, quote
 from core.payments.solana_client import SolanaPaymentClient
 from core.gateway.openai_compat import router as openai_router, init_openai_compat_router
 from core.privacy.onion_routing import PrivateInferenceGateway
@@ -194,16 +195,19 @@ async def inference_request(request: InferenceRequest):
         )
 
     try:
-        # Process payment
-        payment_result = await payment_client.process_payment(
+        # Prepay the ceiling. A price update during payment applies only to
+        # later requests. Actual usage reconciliation belongs to #48.
+        pricing = node.pricing
+        forwarded = NodeInferenceRequest(**request.model_dump(), pricing_snapshot=pricing)
+        await payment_client.process_payment(
             from_wallet=request.wallet_address,
             to_wallet=node.wallet_address,
-            amount=node.pricing.per_request,
+            amount=quote(pricing, request.max_tokens),
             metadata={"request_id": request.request_id}
         )
 
         # Forward request to node
-        response = await node.process_inference(request)
+        response = await node.process_inference(forwarded)
 
         # Update node metrics
         await node_registry.update_node_metrics(
@@ -215,6 +219,8 @@ async def inference_request(request: InferenceRequest):
 
         return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Inference request failed: {str(e)}")
 

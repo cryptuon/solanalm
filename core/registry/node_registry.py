@@ -17,7 +17,8 @@ from core.models.schemas import (
     NodeType,
     NodeStatus,
     NetworkStats,
-    InferenceRequest
+    InferenceRequest,
+    InferenceResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,16 @@ class NodeRegistry:
                 f"{detail}. Set the node's PUBLIC_URL or ADVERTISE_HOST to an "
                 "address the gateway can reach."
             )
+
+        # A pricing refresh from the same node must preserve its history.
+        previous = self.nodes.get(node_id)
+        if (
+            previous
+            and previous.endpoint_url == capabilities.endpoint_url
+            and previous.wallet_address == capabilities.wallet_address
+        ):
+            self.nodes[node_id] = capabilities
+            return node_id
 
         # Initialize metrics
         self.node_metrics[node_id] = {
@@ -321,7 +332,7 @@ class NetworkNode:
     def pricing(self):
         return self.capabilities.pricing
 
-    async def process_inference(self, request: InferenceRequest) -> Any:
+    async def process_inference(self, request: InferenceRequest) -> InferenceResponse:
         """Forward inference request to this node"""
         try:
             async with aiohttp.ClientSession() as session:
@@ -331,7 +342,7 @@ class NetworkNode:
                     timeout=60
                 ) as response:
                     if response.status == 200:
-                        return await response.json()
+                        return InferenceResponse.model_validate(await response.json())
                     else:
                         raise Exception(f"Node returned status {response.status}")
 

@@ -17,6 +17,8 @@ import uvicorn
 import os
 import shutil
 
+from core.config.settings import ProxyPricingSettings
+from core.payments.pricing import NodeInferenceRequest, inference_cost
 from core.models.schemas import (
     InferenceRequest,
     InferenceResponse,
@@ -40,13 +42,20 @@ class ProxyNode:
         wallet_address: str,
         gateway_url: str,
         host: str = "0.0.0.0",
-        port: int = 8200
+        port: int = 8200,
+        price_per_request: Optional[float] = None,
+        price_per_token: Optional[float] = None,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
         self.gateway_url = gateway_url
         self.host = host
         self.port = port
+        settings = ProxyPricingSettings()
+        self.pricing_config: PricingConfig = settings.pricing(price_per_request, price_per_token)
+
+        self.sol_usd_rate = settings.sol_usd_rate
+        self.proxy_markup = settings.proxy_markup
 
         # API configurations
         self.api_configs = {
@@ -81,6 +90,7 @@ class ProxyNode:
         self.is_ready = False
         self.is_paused = False
         self.gateway_connected = False
+        self.registered_with_gateway = False
         self.start_time = datetime.utcnow()
         self.node_type = NodeType.PROXY
         self.available_models: List[str] = []
@@ -90,7 +100,8 @@ class ProxyNode:
             "total_tokens_generated": 0,
             "total_processing_time": 0.0,
             "errors": 0,
-            "api_costs_usd": 0.0
+            "api_costs_usd": 0.0,
+            "marked_up_api_costs_sol": 0.0
         }
 
         # Initialize Node API Router for dashboard
@@ -109,7 +120,7 @@ class ProxyNode:
             }
 
         @self.app.post("/inference", response_model=InferenceResponse)
-        async def inference_endpoint(request: InferenceRequest):
+        async def inference_endpoint(request: NodeInferenceRequest):
             return await self.process_inference(request)
 
         @self.app.get("/capabilities")
@@ -154,6 +165,7 @@ class ProxyNode:
             raise HTTPException(status_code=400, detail=f"Unsupported model: {request.model}")
 
         start_time = time.time()
+        pricing = self.pricing_config
         config = self.api_configs[request.model]
         request_id = request.request_id or str(uuid.uuid4())
 
@@ -179,9 +191,10 @@ class ProxyNode:
             self.stats["total_processing_time"] += processing_time
             self.stats["api_costs_usd"] += api_cost_usd
 
-            # Calculate SOL cost (add markup for profit)
-            markup_multiplier = 2.0  # 2x markup over API cost
-            cost_sol = (api_cost_usd * markup_multiplier) / 50  # Assume 1 SOL = $50
+            # Provider costs are for operator accounting only.
+            if self.sol_usd_rate is not None:
+                self.stats["marked_up_api_costs_sol"] += api_cost_usd * self.proxy_markup / self.sol_usd_rate
+            cost_sol = inference_cost(request, pricing, tokens_generated)
 
             # Record request via node_api
             await self.node_api.record_request(
@@ -330,19 +343,13 @@ class ProxyNode:
             network_speed_mbps=1000  # High bandwidth for API calls
         )
 
-        pricing = PricingConfig(
-            per_request=0.01,   # Higher base cost for API proxying
-            per_token=0.0005,   # Higher per-token cost
-            minimum_payment=0.005
-        )
-
         return NodeCapabilities(
             node_id=self.node_id,
             node_type=NodeType.PROXY,
             wallet_address=self.wallet_address,
             endpoint_url=f"http://{self.host}:{self.port}",
             hardware=hardware,
-            pricing=pricing,
+            pricing=self.pricing_config,
             supported_models=self.available_models or list(self.api_configs),
             max_concurrent_requests=10,  # Can handle more concurrent API calls
             status=NodeStatus.ONLINE if self.is_ready else NodeStatus.OFFLINE,
@@ -369,6 +376,7 @@ class ProxyNode:
                 ) as response:
                     if response.status == 200:
                         self.gateway_connected = True
+                        self.registered_with_gateway = True
                         logger.info("Successfully registered proxy node with gateway")
                         await self.node_api.emit_event(
                             event_type="gateway_connected",
@@ -408,6 +416,8 @@ async def main():
     parser.add_argument("--gateway", default="http://localhost:8001", help="Gateway URL")
     parser.add_argument("--port", type=int, default=8200, help="Port to run on")
 
+    parser.add_argument("--price-per-request", type=float, help="Base fee in SOL")
+    parser.add_argument("--price-per-token", type=float, help="SOL per completion token")
     args = parser.parse_args()
 
     # Create and initialize node
@@ -415,6 +425,8 @@ async def main():
         node_id=args.node_id,
         wallet_address=args.wallet,
         gateway_url=args.gateway,
+        price_per_request=args.price_per_request,
+        price_per_token=args.price_per_token,
         port=args.port
     )
 

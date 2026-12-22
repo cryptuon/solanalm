@@ -2,10 +2,13 @@
 Node control endpoints
 """
 
+import asyncio
 from datetime import datetime
 from typing import Any, Dict, Optional, TYPE_CHECKING
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from core.models.schemas import PricingConfig
 
 if TYPE_CHECKING:
     from ..collectors import EventEmitter
@@ -80,25 +83,26 @@ def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
             "timestamp": datetime.utcnow().isoformat(),
         }
 
+    pricing_lock = asyncio.Lock()
+
     @router.post("/update-pricing")
     async def update_pricing(pricing: PricingUpdate) -> Dict[str, Any]:
         """Update node pricing configuration"""
         if not hasattr(node, 'pricing_config'):
             raise HTTPException(status_code=400, detail="Node does not support pricing updates")
 
-        updated = {}
-        if pricing.per_request is not None:
-            node.pricing_config.per_request = pricing.per_request
-            updated["per_request"] = pricing.per_request
-        if pricing.per_token is not None:
-            node.pricing_config.per_token = pricing.per_token
-            updated["per_token"] = pricing.per_token
-        if pricing.per_training_round is not None:
-            node.pricing_config.per_training_round = pricing.per_training_round
-            updated["per_training_round"] = pricing.per_training_round
-        if pricing.minimum_payment is not None:
-            node.pricing_config.minimum_payment = pricing.minimum_payment
-            updated["minimum_payment"] = pricing.minimum_payment
+        updated = pricing.model_dump(exclude_none=True)
+        async with pricing_lock:
+            previous = node.pricing_config
+            node.pricing_config = PricingConfig(**{**vars(previous), **updated})
+            if updated and (
+                getattr(node, "gateway_connected", False)
+                or getattr(node, "registered_with_gateway", False)
+            ):
+                await node.register_with_gateway()
+                if not node.gateway_connected:
+                    node.pricing_config = previous
+                    raise HTTPException(status_code=502, detail="Gateway pricing refresh failed")
 
         return {
             "success": True,
