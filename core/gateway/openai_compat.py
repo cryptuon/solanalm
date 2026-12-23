@@ -13,7 +13,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from core.models.schemas import InferenceRequest
+from core.models.schemas import ChatCompletionUsage, ChatMessage, InferenceRequest
 from core.gateway.serving import serve
 from core.registry.node_registry import NodeRegistry
 from core.payments.solana_client import SolanaPaymentClient
@@ -28,11 +28,6 @@ payment_client: Optional[SolanaPaymentClient] = None
 
 
 # OpenAI-Compatible Request/Response Models
-class ChatMessage(BaseModel):
-    role: str = Field(..., description="Role: system, user, assistant")
-    content: str = Field(..., description="Message content")
-
-
 class ChatCompletionRequest(BaseModel):
     model: str = Field(..., description="Model to use")
     messages: List[ChatMessage] = Field(..., description="Chat messages")
@@ -42,6 +37,7 @@ class ChatCompletionRequest(BaseModel):
     )
     temperature: Optional[float] = Field(default=0.7, ge=0.0, le=2.0)
     top_p: Optional[float] = Field(default=1.0, ge=0.0, le=1.0)
+    stop: str | list[str] | None = None
     stream: Optional[bool] = Field(default=False, description="Stream response")
     user: Optional[str] = Field(default=None, description="User identifier")
 
@@ -50,12 +46,6 @@ class ChatCompletionChoice(BaseModel):
     index: int
     message: ChatMessage
     finish_reason: str
-
-
-class ChatCompletionUsage(BaseModel):
-    prompt_tokens: int
-    completion_tokens: int
-    total_tokens: int
 
 
 class ChatCompletionResponse(BaseModel):
@@ -86,6 +76,7 @@ class CompletionRequest(BaseModel):
     max_tokens: Optional[int] = Field(default=100)
     temperature: Optional[float] = Field(default=0.7)
     top_p: Optional[float] = Field(default=1.0)
+    stop: str | list[str] | None = None
     stream: Optional[bool] = Field(default=False)
 
 
@@ -196,10 +187,12 @@ async def create_chat_completion(
     inference_request = InferenceRequest(
         model=request.model,
         prompt=prompt,
+        messages=request.messages,
         wallet_address=wallet_address,
         max_tokens=max_tokens or 100,
-        temperature=request.temperature or 0.7,
-        top_p=request.top_p or 1.0,
+        stop=request.stop,
+        temperature=request.temperature if request.temperature is not None else 0.7,
+        top_p=request.top_p if request.top_p is not None else 1.0,
         metadata={"openai_compat": True, "user": request.user},
     )
 
@@ -221,7 +214,8 @@ async def create_chat_completion(
                 finish_reason="stop",
             )
         ],
-        usage=ChatCompletionUsage(
+        usage=response.usage
+        or ChatCompletionUsage(
             prompt_tokens=len(prompt.split()),  # Rough estimate
             completion_tokens=response.tokens_generated,
             total_tokens=len(prompt.split()) + response.tokens_generated,
@@ -244,8 +238,9 @@ async def create_completion(
         prompt=request.prompt,
         wallet_address=wallet_address,
         max_tokens=request.max_tokens or 100,
-        temperature=request.temperature or 0.7,
-        top_p=request.top_p or 1.0,
+        stop=request.stop,
+        temperature=request.temperature if request.temperature is not None else 0.7,
+        top_p=request.top_p if request.top_p is not None else 1.0,
         metadata={"openai_compat": True, "legacy_completion": True},
     )
 
@@ -261,7 +256,8 @@ async def create_completion(
         choices=[
             CompletionChoice(text=response.response, index=0, finish_reason="stop")
         ],
-        usage=ChatCompletionUsage(
+        usage=response.usage
+        or ChatCompletionUsage(
             prompt_tokens=len(request.prompt.split()),
             completion_tokens=response.tokens_generated,
             total_tokens=len(request.prompt.split()) + response.tokens_generated,

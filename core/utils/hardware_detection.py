@@ -11,7 +11,11 @@ import psutil
 import subprocess
 import logging
 from typing import Dict, Any, Optional
-import torch
+
+try:
+    import torch
+except ImportError:  # HTTP inference nodes can register without local ML libraries.
+    torch = None
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +133,7 @@ class HardwareDetector:
         }
 
         try:
-            if torch.cuda.is_available():
+            if torch is not None and torch.cuda.is_available():
                 gpu_info["gpu_available"] = True
                 gpu_info["gpu_count"] = torch.cuda.device_count()
 
@@ -358,7 +362,7 @@ def benchmark_system_performance() -> Dict[str, Any]:
         results["memory_benchmark_seconds"] = round(memory_time, 3)
 
         # GPU benchmark if available
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             start_time = time.time()
             gpu_tensor = torch.randn(1000, 1000).cuda()
             gpu_result = torch.mm(gpu_tensor, gpu_tensor)

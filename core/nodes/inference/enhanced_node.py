@@ -7,7 +7,9 @@ import asyncio
 import logging
 import time
 import json
+import os
 import aiohttp
+import httpx
 from typing import Optional, Dict, Any, Union
 from enum import Enum
 
@@ -38,9 +40,9 @@ from core.models.schemas import (
     InferenceResponse,
     NodeCapabilities,
     NodeType,
-    NodeStatus,
+    ChatCompletionUsage,
     HardwareSpecs,
-    PricingConfig
+    PricingConfig,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ class ModelBackend(str, Enum):
     """Supported model backends"""
     TRANSFORMERS = "transformers"
     LLAMA_CPP = "llama_cpp"
+    OPENAI_COMPATIBLE = "openai_compatible"
     OPENAI_API = "openai"
     ANTHROPIC_API = "anthropic"
     OLLAMA = "ollama"
@@ -70,7 +73,8 @@ class EnhancedInferenceNode:
         api_key: Optional[str] = None,
         api_url: Optional[str] = None,
         host: str = "0.0.0.0",
-        port: int = 8100
+        port: int = 8100,
+        base_url: Optional[str] = None,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
@@ -80,6 +84,7 @@ class EnhancedInferenceNode:
         self.model_path = model_path
         self.api_key = api_key
         self.api_url = api_url
+        self.base_url = (base_url or "").rstrip("/")
         self.host = host
         self.port = port
 
@@ -140,6 +145,8 @@ class EnhancedInferenceNode:
                 await self._init_llama_cpp()
             elif self.backend == ModelBackend.OPENAI_API:
                 await self._init_openai()
+            elif self.backend == ModelBackend.OPENAI_COMPATIBLE:
+                await self._init_openai_compatible()
             elif self.backend == ModelBackend.OLLAMA:
                 await self._init_ollama()
             elif self.backend == ModelBackend.CUSTOM_API:
@@ -201,6 +208,19 @@ class EnhancedInferenceNode:
 
         self.client = openai.AsyncOpenAI(api_key=self.api_key)
 
+    def _upstream_client(self) -> httpx.AsyncClient:
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        return httpx.AsyncClient(base_url=self.base_url, headers=headers, timeout=60)
+
+    async def _init_openai_compatible(self) -> None:
+        if not self.base_url:
+            raise ValueError("base_url required for OpenAI-compatible backend")
+        async with self._upstream_client() as client:
+            response = await client.get("models")
+            response.raise_for_status()
+            if not any(m["id"] == self.model_name for m in response.json()["data"]):
+                raise ValueError(f"Upstream does not serve model {self.model_name}")
+
     async def _init_ollama(self):
         """Initialize Ollama backend"""
         self.api_url = self.api_url or "http://localhost:11434"
@@ -235,6 +255,7 @@ class EnhancedInferenceNode:
     async def _process_inference(self, request: InferenceRequest) -> InferenceResponse:
         """Run one admitted inference request (a concurrency slot is held)."""
         start_time = time.time()
+        usage = None
 
         try:
             if self.backend == ModelBackend.TRANSFORMERS:
@@ -243,6 +264,8 @@ class EnhancedInferenceNode:
                 response_text = await self._process_llama_cpp(request)
             elif self.backend == ModelBackend.OPENAI_API:
                 response_text = await self._process_openai(request)
+            elif self.backend == ModelBackend.OPENAI_COMPATIBLE:
+                response_text, usage = await self._process_openai_compatible(request)
             elif self.backend == ModelBackend.OLLAMA:
                 response_text = await self._process_ollama(request)
             elif self.backend == ModelBackend.CUSTOM_API:
@@ -251,21 +274,29 @@ class EnhancedInferenceNode:
                 raise ValueError(f"Unsupported backend: {self.backend}")
 
             processing_time = time.time() - start_time
-            tokens_generated = len(response_text.split())
+            tokens_generated = (
+                usage.completion_tokens if usage else len(response_text.split())
+            )
 
             # Update statistics
             self.requests_served += 1
             self.total_tokens_generated += tokens_generated
             self.total_processing_time += processing_time
 
-            return InferenceResponse(request_id=request.request_id,
+            return InferenceResponse(
+                request_id=request.request_id,
                 response=response_text,
                 model=self.model_name,
                 tokens_generated=tokens_generated,
-                processing_time=processing_time, cost_sol=0.001 + (tokens_generated * 0.0001),
-                node_id=self.node_id
+                usage=usage,
+                processing_time=processing_time,
+                cost_sol=0.001 + (tokens_generated * 0.0001),
+                node_id=self.node_id,
             )
 
+        except HTTPException:
+            self.errors += 1
+            raise
         except Exception as e:
             self.errors += 1
             logger.error(f"Inference failed: {e}")
@@ -325,6 +356,31 @@ class EnhancedInferenceNode:
         )
         return response.choices[0].message.content
 
+    async def _process_openai_compatible(
+        self, request: InferenceRequest
+    ) -> tuple[str, ChatCompletionUsage]:
+        payload = request.model_dump(
+            include={"messages", "temperature", "top_p", "max_tokens", "stop"},
+            exclude_none=True,
+        )
+        payload["model"] = self.model_name
+        if not request.messages:
+            payload["messages"] = [{"role": "user", "content": request.prompt}]
+
+        try:
+            async with self._upstream_client() as client:
+                response = await client.post("chat/completions", json=payload)
+                response.raise_for_status()
+                data = response.json()
+            content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str):
+                raise ValueError("Expected text content")
+            return content, ChatCompletionUsage.model_validate(data["usage"])
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=502, detail="Upstream completion failed"
+            ) from exc
+
     async def _process_ollama(self, request: InferenceRequest) -> str:
         """Process using Ollama"""
         async with aiohttp.ClientSession() as session:
@@ -365,6 +421,27 @@ class EnhancedInferenceNode:
                 result = await resp.json()
                 return result.get("response", result.get("text", ""))
 
+    async def register_with_gateway(self) -> None:
+        from core.utils.hardware_detection import HardwareDetector
+
+        specs = await asyncio.to_thread(HardwareDetector.get_hardware_specs_for_node)
+        endpoint = os.getenv("PUBLIC_URL") or f"http://127.0.0.1:{self.port}"
+        capabilities = NodeCapabilities(
+            node_id=self.node_id,
+            node_type=NodeType.INFERENCE,
+            wallet_address=self.wallet_address,
+            endpoint_url=endpoint.rstrip("/"),
+            hardware=HardwareSpecs(**specs),
+            pricing=PricingConfig(per_request=0.001, per_token=0.0001),
+            supported_models=[self.model_name],
+            max_concurrent_requests=self.max_concurrent_requests,
+        )
+        async with httpx.AsyncClient(base_url=self.gateway_url, timeout=10) as client:
+            response = await client.post(
+                "nodes/register", json=capabilities.model_dump(mode="json")
+            )
+            response.raise_for_status()
+
     async def run(self):
         """Start the inference node server"""
         logger.info(f"Starting enhanced inference node on {self.host}:{self.port}")
@@ -375,7 +452,21 @@ class EnhancedInferenceNode:
             log_level="info"
         )
         server = uvicorn.Server(config)
-        await server.serve()
+        if self.backend != ModelBackend.OPENAI_COMPATIBLE:
+            await server.serve()
+            return
+
+        # The gateway probes /health during registration.
+        task = asyncio.create_task(server.serve())
+        try:
+            while not server.started and not task.done():
+                await asyncio.sleep(0.05)
+            if server.started:
+                await self.register_with_gateway()
+            await task
+        finally:
+            server.should_exit = True
+            await asyncio.gather(task, return_exceptions=True)
 
 
 # Convenience functions for different backends
