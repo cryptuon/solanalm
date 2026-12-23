@@ -39,6 +39,15 @@ jobs:
       - name: Lint (syntax errors and undefined names)
         run: flake8 . --exclude .venv,frontend,documentation --count --select=E9,F63,F7,F82 --show-source --statistics
 
+      - name: Install simllm for offline provider tests
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/goodput-dev/simllm/releases/download/v0.2.1/simllm-x86_64-unknown-linux-musl.tar.gz -o simllm.tar.gz
+          echo '6368f836b7cf6c99f0793cecc639c969d021138ff92d5d6dd392f4ea82db34d6  simllm.tar.gz' | sha256sum -c -
+          tar -xzf simllm.tar.gz simllm-x86_64-unknown-linux-musl/simllm
+          test -x simllm-x86_64-unknown-linux-musl/simllm
+          echo "$RUNNER_TEMP/simllm-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+
       - name: Test
         # Tests must not touch the network or a real Solana RPC; see tests/conftest.py (offline_rpc).
         run: python -m pytest -q

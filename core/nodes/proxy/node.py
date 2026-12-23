@@ -6,6 +6,7 @@ Solana payments and maintaining the same interface as inference nodes.
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -41,13 +42,20 @@ class ProxyNode:
         wallet_address: str,
         gateway_url: str,
         host: str = "0.0.0.0",
-        port: int = 8200
+        port: int = 8200,
+        *,
+        openai_endpoint: str = "https://api.openai.com/v1/chat/completions",
+        anthropic_endpoint: str = "https://api.anthropic.com/v1/messages",
+        upstream_timeout: float = 60,
+        stream_upstream: bool = False,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
         self.gateway_url = gateway_url
         self.host = host
         self.port = port
+        self.upstream_timeout = upstream_timeout
+        self.stream_upstream = stream_upstream
 
         # API configurations
         self.api_configs = {
@@ -55,21 +63,21 @@ class ProxyNode:
                 "provider": "openai",
                 "model": "gpt-3.5-turbo",
                 "api_key_env": "OPENAI_API_KEY",
-                "endpoint": "https://api.openai.com/v1/chat/completions",
+                "endpoint": openai_endpoint,
                 "cost_per_token": 0.000002  # $0.002 per 1K tokens
             },
             "openai-gpt-4": {
                 "provider": "openai",
                 "model": "gpt-4",
                 "api_key_env": "OPENAI_API_KEY",
-                "endpoint": "https://api.openai.com/v1/chat/completions",
+                "endpoint": openai_endpoint,
                 "cost_per_token": 0.00003  # $0.03 per 1K tokens
             },
             "anthropic-claude": {
                 "provider": "anthropic",
                 "model": "claude-3-haiku-20240307",
                 "api_key_env": "ANTHROPIC_API_KEY",
-                "endpoint": "https://api.anthropic.com/v1/messages",
+                "endpoint": anthropic_endpoint,
                 "cost_per_token": 0.000001  # $0.001 per 1K tokens
             }
         }
@@ -223,6 +231,8 @@ class ProxyNode:
                 node_id=self.node_id
             )
 
+        except HTTPException:
+            raise
         except Exception as e:
             self.stats["errors"] += 1
             logger.error(f"Proxy inference failed: {e}")
@@ -239,7 +249,15 @@ class ProxyNode:
                 error_message=str(e)
             )
 
-            raise HTTPException(status_code=500, detail=str(e))
+            if isinstance(e, TimeoutError):
+                raise HTTPException(status_code=504, detail="Provider timed out") from e
+            if isinstance(e, aiohttp.ClientResponseError) and e.status == 429:
+                raise HTTPException(
+                    status_code=429, detail="Provider rate limited"
+                ) from e
+            raise HTTPException(
+                status_code=502, detail="Provider request failed"
+            ) from e
 
     async def _call_openai_api(self, request: InferenceRequest, config: Dict[str, Any]) -> Dict[str, Any]:
         """Call OpenAI API"""
@@ -262,29 +280,7 @@ class ProxyNode:
             "top_p": request.top_p
         }
 
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                config["endpoint"],
-                headers=headers,
-                json=payload,
-                timeout=60
-            ) as response:
-                if response.status != 200:
-                    error_text = await response.text()
-                    raise Exception(f"OpenAI API error: {response.status} - {error_text}")
-
-                data = await response.json()
-
-                # Extract response
-                response_text = data["choices"][0]["message"]["content"]
-                tokens_generated = data["usage"]["completion_tokens"]
-                api_cost_usd = tokens_generated * config["cost_per_token"]
-
-                return {
-                    "response": response_text,
-                    "tokens_generated": tokens_generated,
-                    "api_cost_usd": api_cost_usd
-                }
+        return await self._provider_response(config, headers, payload)
 
     async def _call_anthropic_api(self, request: InferenceRequest, config: Dict[str, Any]) -> Dict[str, Any]:
         """Call Anthropic API"""
@@ -307,29 +303,78 @@ class ProxyNode:
             ]
         }
 
+        return await self._provider_response(config, headers, payload)
+
+    async def _provider_response(
+        self, config: Dict[str, Any], headers: Dict[str, str], payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        openai = config["provider"] == "openai"
+        if self.stream_upstream:
+            payload["stream"] = True
+            if openai:
+                payload["stream_options"] = {"include_usage": True}
+
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 config["endpoint"],
                 headers=headers,
                 json=payload,
-                timeout=60
+                timeout=self.upstream_timeout,
             ) as response:
-                if response.status != 200:
-                    error_text = await response.text()
-                    raise Exception(f"Anthropic API error: {response.status} - {error_text}")
+                response.raise_for_status()
+                if self.stream_upstream:
+                    text, tokens = await self._read_stream(response, openai)
+                else:
+                    data = await response.json()
+                    if openai:
+                        text = data["choices"][0]["message"]["content"]
+                        tokens = data["usage"]["completion_tokens"]
+                    else:
+                        text = data["content"][0]["text"]
+                        tokens = data["usage"]["output_tokens"]
 
-                data = await response.json()
+        return {
+            "response": text,
+            "tokens_generated": tokens,
+            "api_cost_usd": tokens * config["cost_per_token"],
+        }
 
-                # Extract response
-                response_text = data["content"][0]["text"]
-                tokens_generated = data["usage"]["output_tokens"]
-                api_cost_usd = tokens_generated * config["cost_per_token"]
+    @staticmethod
+    async def _read_stream(
+        response: aiohttp.ClientResponse, openai: bool
+    ) -> tuple[str, int]:
+        """Assemble provider SSE into the node's single, billable inference result."""
+        parts = []
+        tokens = None
+        finished = False
+        async for line in response.content:
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if openai and data == b"[DONE]":
+                break
+            event = json.loads(data)
+            if openai:
+                for choice in event["choices"]:
+                    parts.append(choice["delta"].get("content") or "")
+                    finished = choice.get("finish_reason") is not None
+                if event.get("usage"):
+                    tokens = event["usage"]["completion_tokens"]
+            elif event["type"] == "content_block_delta":
+                parts.append(event["delta"]["text"])
+            elif event["type"] == "message_delta":
+                tokens = event["usage"]["output_tokens"]
+                finished = event["delta"].get("stop_reason") is not None
+            elif event["type"] == "message_stop":
+                break
+            elif event["type"] == "error":
+                raise ValueError("Provider stream error")
+        else:
+            raise ValueError("Missing end of provider stream")
 
-                return {
-                    "response": response_text,
-                    "tokens_generated": tokens_generated,
-                    "api_cost_usd": api_cost_usd
-                }
+        if not finished or tokens is None:
+            raise ValueError("Incomplete provider stream")
+        return "".join(parts), tokens
 
     async def get_node_capabilities(self) -> NodeCapabilities:
         """Get proxy node capabilities"""

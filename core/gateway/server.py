@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
+import aiohttp
 import asyncio
 import logging
 import uvicorn
@@ -190,22 +191,25 @@ async def inference_request(request: InferenceRequest):
     )
 
     if not node:
+        node = await node_registry.find_best_node(
+            model=request.model, node_type="proxy"
+        )
+
+    if not node:
         raise HTTPException(
             status_code=503,
             detail="No available inference nodes for requested model"
         )
 
     try:
-        # Process payment
-        payment_result = await payment_client.process_payment(
+        # Charge only after the node has returned a valid inference result.
+        response = await node.process_inference(request)
+        await payment_client.process_payment(
             from_wallet=request.wallet_address,
             to_wallet=node.wallet_address,
             amount=node.pricing.per_request,
-            metadata={"request_id": request.request_id}
+            metadata={"request_id": request.request_id},
         )
-
-        # Forward request to node
-        response = await node.process_inference(request)
 
         # Update node metrics
         await node_registry.update_node_metrics(
@@ -217,6 +221,8 @@ async def inference_request(request: InferenceRequest):
 
         return response
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Inference request failed: {str(e)}")
 
@@ -228,7 +234,19 @@ async def inference_request(request: InferenceRequest):
                 success=False
             )
 
-        raise HTTPException(status_code=500, detail=str(e))
+        if isinstance(e, aiohttp.ClientResponseError) and e.status == 429:
+            raise HTTPException(
+                status_code=429, detail="Upstream rate limit exceeded"
+            ) from e
+        if isinstance(e, TimeoutError) or (
+            isinstance(e, aiohttp.ClientResponseError) and e.status == 504
+        ):
+            raise HTTPException(status_code=504, detail="Upstream timed out") from e
+        if isinstance(e, aiohttp.ClientError):
+            raise HTTPException(
+                status_code=502, detail="Upstream inference failed"
+            ) from e
+        raise HTTPException(status_code=500, detail="Inference request failed") from e
 
 
 @app.get("/nodes", response_model=List[NodeCapabilities])

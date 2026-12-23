@@ -1,0 +1,51 @@
+server:
+  listen: 127.0.0.1:8080
+  seed: 42
+
+profiles:
+  - name: fast
+    protocol: openai
+    latency: &fast
+      ttft_ms: { dist: normal_pos, mean: 5, jitter_pct: 0 }
+      itl_ms: { dist: normal_pos, mean: 1, jitter_pct: 0 }
+    tokens: &tokens
+      output_len_tokens: { dist: normal_pos, mean: 8, jitter_pct: 0 }
+  - name: limited
+    protocol: openai
+    latency: *fast
+    tokens: *tokens
+    errors:
+      http:
+        429: { base_prob: 1.0 }
+  - name: failed
+    protocol: openai
+    latency: *fast
+    tokens: *tokens
+    errors:
+      http:
+        500: { base_prob: 1.0 }
+  - name: slow
+    protocol: openai
+    latency:
+      ttft_ms: { dist: normal_pos, mean: 3000, jitter_pct: 0 }
+      itl_ms: { dist: normal_pos, mean: 1, jitter_pct: 0 }
+    tokens: *tokens
+
+  - name: aborted
+    protocol: openai
+    latency: *fast
+    tokens: *tokens
+    streaming:
+      abort_midstream:
+        probability: 1.0
+        cutoff_dist: { dist: beta, alpha: 2, beta: 5 }
+bots:
+  - name: test
+    weight: 1.0
+    prompt_set: general
+observability:
+  prometheus:
+    enabled: false
+    listen: 127.0.0.1:0
+storage:
+  path: ./simllm_data
