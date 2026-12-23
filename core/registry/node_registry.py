@@ -17,7 +17,8 @@ from core.models.schemas import (
     NodeType,
     NodeStatus,
     NetworkStats,
-    InferenceRequest
+    InferenceRequest,
+    InferenceResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -321,7 +322,7 @@ class NetworkNode:
     def pricing(self):
         return self.capabilities.pricing
 
-    async def process_inference(self, request: InferenceRequest) -> Any:
+    async def process_inference(self, request: InferenceRequest) -> InferenceResponse:
         """Forward inference request to this node"""
         try:
             async with aiohttp.ClientSession() as session:
@@ -330,10 +331,8 @@ class NetworkNode:
                     json=request.model_dump(mode="json"),
                     timeout=60
                 ) as response:
-                    if response.status == 200:
-                        return await response.json()
-                    else:
-                        raise Exception(f"Node returned status {response.status}")
+                    response.raise_for_status()
+                    return InferenceResponse.model_validate(await response.json())
 
         except Exception as e:
             logger.error(f"Failed to process inference on node {self.node_id}: {e}")
