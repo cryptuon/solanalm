@@ -3,6 +3,7 @@ Integration tests for the full SolanaLM network
 """
 
 import pytest
+import aiohttp
 import asyncio
 import aiohttp
 import time
@@ -242,9 +243,16 @@ class TestErrorHandling:
                 supported_models=["test"]
             )
 
-            # Registration should fail due to invalid endpoint
-            with pytest.raises(ValueError):
+            # Mock the HTTP client so no socket is opened and no hostname
+            # is resolved; registration must still fail on the connection error.
+            with patch(
+                "core.registry.node_registry.aiohttp.ClientSession",
+                side_effect=aiohttp.ClientConnectionError("connection refused"),
+            ), pytest.raises(ValueError, match="invalid-endpoint:9999"):
                 await registry.register_node(capabilities)
+
+            assert registry.nodes == {}
+            assert registry.node_metrics == {}
 
         finally:
             await registry.close()
