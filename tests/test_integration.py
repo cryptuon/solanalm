@@ -3,7 +3,6 @@ Integration tests for the full SolanaLM network
 """
 
 import pytest
-import aiohttp
 import asyncio
 import aiohttp
 import time
