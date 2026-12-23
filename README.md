@@ -114,6 +114,15 @@ flake8 . --exclude .venv,frontend,documentation --count --select=E9,F63,F7,F82 -
 python -m pytest -q
 ```
 
+With [simllm v0.2.1](https://github.com/goodput-dev/simllm/releases/tag/v0.2.1) on `PATH`, run
+`python -m pytest tests -q -k simllm` to exercise both proxy providers on loopback. These tests skip
+when the binary is absent. The gateway's inference routes fall back to a registered proxy when no
+inference node can serve the model. Payment is still requested before the request is forwarded, so a
+failed upstream call is charged; changing that is open in
+[discussions/1](https://github.com/cryptuon/solanalm/discussions/1). A `ProxyNode` accepts
+`openai_endpoint` and `anthropic_endpoint` URLs that override the endpoints in the proxy model config. With `stream_upstream=True`, it collects
+provider events into the usual JSON reply before returning it to the gateway.
+
 Start the gateway (development mode, payments simulated) and query it:
 
 ```bash
