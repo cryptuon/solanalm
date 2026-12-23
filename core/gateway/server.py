@@ -17,6 +17,7 @@ import asyncio
 import logging
 import uvicorn
 
+from core.gateway.serving import serve
 from core.registry.node_registry import NodeRegistry
 from core.payments.solana_client import SolanaPaymentClient
 from core.gateway.openai_compat import router as openai_router, init_openai_compat_router
@@ -178,55 +179,7 @@ async def root():
 @app.post("/inference", response_model=InferenceResponse)
 async def inference_request(request: InferenceRequest):
     """Route inference request to available node"""
-    if not node_registry or not payment_client:
-        raise HTTPException(status_code=503, detail="Gateway not initialized")
-
-    # Find suitable node for the request
-    node = await node_registry.find_best_node(
-        model=request.model,
-        node_type="inference"
-    )
-
-    if not node:
-        raise HTTPException(
-            status_code=503,
-            detail="No available inference nodes for requested model"
-        )
-
-    try:
-        # Process payment
-        payment_result = await payment_client.process_payment(
-            from_wallet=request.wallet_address,
-            to_wallet=node.wallet_address,
-            amount=node.pricing.per_request,
-            metadata={"request_id": request.request_id}
-        )
-
-        # Forward request to node
-        response = await node.process_inference(request)
-
-        # Update node metrics
-        await node_registry.update_node_metrics(
-            node.node_id,
-            request_count=1,
-            success=True,
-            latency=response.processing_time
-        )
-
-        return response
-
-    except Exception as e:
-        logger.error(f"Inference request failed: {str(e)}")
-
-        # Update failure metrics
-        if node:
-            await node_registry.update_node_metrics(
-                node.node_id,
-                request_count=1,
-                success=False
-            )
-
-        raise HTTPException(status_code=500, detail=str(e))
+    return await serve(request, node_registry, payment_client)
 
 
 @app.get("/nodes", response_model=List[NodeCapabilities])

@@ -3,13 +3,18 @@ Tests for OpenAI-compatible API endpoints
 """
 
 import pytest
-import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from core.gateway.server import app
 from core.gateway.openai_compat import init_openai_compat_router
-from core.models.schemas import NodeCapabilities, NodeType, HardwareSpecs, PricingConfig
+from core.models.schemas import (
+    HardwareSpecs,
+    InferenceResponse,
+    NodeCapabilities,
+    NodeType,
+    PricingConfig,
+)
 
 
 @pytest.fixture
@@ -32,14 +37,17 @@ def mock_registry():
 
     # Mock node finding
     mock_network_node = AsyncMock()
-    mock_response = AsyncMock()
-    mock_response.response = "Hello! How can I help you today?"
-    mock_response.tokens_generated = 10
-    mock_response.cost_sol = 0.001
-    mock_response.node_id = "test-node"
-    mock_response.processing_time = 0.5
-
-    mock_network_node.process_inference.return_value = mock_response
+    mock_network_node.node_id = mock_node.node_id
+    mock_network_node.pricing = mock_node.pricing
+    mock_network_node.process_inference.return_value = InferenceResponse(
+        request_id="test-request",
+        model="test-model",
+        response="Hello! How can I help you today?",
+        tokens_generated=10,
+        cost_sol=0.001,
+        node_id="test-node",
+        processing_time=0.5,
+    )
     registry.find_best_node.return_value = mock_network_node
 
     return registry
@@ -58,6 +66,80 @@ def test_client(mock_registry, mock_payment_client):
     init_openai_compat_router(mock_registry, mock_payment_client)
 
     return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "path", ["/inference", "/v1/chat/completions", "/v1/completions"]
+)
+@pytest.mark.asyncio
+async def test_shared_charging(path, mock_registry, offline_rpc, monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from solders.pubkey import Pubkey
+
+    from core.gateway import openai_compat, server, serving
+    from core.payments.solana_client import SolanaPaymentClient
+
+    payer = str(Pubkey.new_unique())
+    node = mock_registry.find_best_node.return_value
+    node.wallet_address = str(Pubkey.new_unique())
+
+    # NetworkNode returns JSON. Check that payment has completed before forwarding.
+    def reply(request):
+        assert len(payment.payment_history) == 1
+        return node.process_inference.return_value.model_dump(mode="json")
+
+    node.process_inference.side_effect = reply
+    payment = SolanaPaymentClient(simulate_payments=True)
+    await payment.initialize()
+    try:
+        for module in (server, openai_compat):
+            monkeypatch.setattr(module, "node_registry", mock_registry)
+            monkeypatch.setattr(module, "payment_client", payment)
+
+        body = {"model": "test-model", "prompt": "Hello"}
+        if path == "/inference":
+            body["wallet_address"] = payer
+        elif path == "/v1/chat/completions":
+            body = {
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "Hello"}],
+            }
+
+        with patch.object(serving, "charge", wraps=serving.charge) as charge:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                response = await client.post(
+                    path, json=body, headers={"Authorization": f"Bearer sk-{payer}"}
+                )
+
+            assert response.status_code == 200
+            request = node.process_inference.await_args.args[0]
+            charge.assert_awaited_once_with(request, node, payment)
+            (transaction,) = payment.payment_history.values()
+            assert transaction.from_wallet == payer
+            assert transaction.to_wallet == node.wallet_address
+            assert transaction.amount_sol == 0.001
+            mock_registry.update_node_metrics.assert_awaited_once_with(
+                "test-node", request_count=1, success=True, latency=0.5
+            )
+    finally:
+        await payment.close()
+
+
+def test_chat_node_failure(test_client, mock_registry):
+    node = mock_registry.find_best_node.return_value
+    node.process_inference.side_effect = RuntimeError("internal node details")
+    response = test_client.post(
+        "/v1/chat/completions",
+        json={"model": "test-model", "messages": [{"role": "user", "content": "Hi"}]},
+    )
+
+    assert response.status_code == 502
+    assert "internal node details" not in response.text
+    mock_registry.update_node_metrics.assert_awaited_once_with(
+        "test-node", request_count=1, success=False
+    )
 
 
 class TestOpenAICompat:
@@ -102,19 +184,26 @@ class TestOpenAICompat:
         assert "usage" in data
         assert data["usage"]["completion_tokens"] == 10
 
-    def test_chat_completions_no_auth(self, test_client):
-        """Test chat completions without authorization header"""
-        request_data = {
-            "model": "gpt-3.5-turbo",
-            "messages": [
-                {"role": "user", "content": "Hello"}
-            ]
-        }
+    def test_chat_completions_no_auth(
+        self, test_client, mock_payment_client, mock_registry
+    ):
+        from core.payments.exceptions import InvalidWalletAddressError
 
-        response = test_client.post("/v1/chat/completions", json=request_data)
+        mock_payment_client.process_payment.side_effect = InvalidWalletAddressError(
+            "anonymous_wallet", "internal payment details"
+        )
+        response = test_client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "Hi"}],
+            },
+        )
 
-        # Should still work with anonymous wallet
-        assert response.status_code == 200
+        assert response.status_code == 400
+        assert "internal payment details" not in response.text
+        mock_registry.find_best_node.return_value.process_inference.assert_not_awaited()
+        mock_registry.update_node_metrics.assert_not_awaited()
 
     def test_completions_legacy(self, test_client):
         """Test legacy /v1/completions endpoint"""
@@ -150,7 +239,7 @@ class TestOpenAICompat:
         assert data["api_version"] == "v1"
         assert data["compatibility"] == "openai"
 
-    def test_invalid_model(self, test_client, mock_registry):
+    def test_invalid_model(self, test_client, mock_registry, mock_payment_client):
         """Test request with invalid model"""
         # Mock no nodes available for this model
         mock_registry.find_best_node.return_value = None
@@ -164,6 +253,7 @@ class TestOpenAICompat:
 
         response = test_client.post("/v1/chat/completions", json=request_data)
 
+        mock_payment_client.process_payment.assert_not_awaited()
         assert response.status_code == 503
         assert "No available nodes" in response.json()["detail"]
 

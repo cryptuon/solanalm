@@ -8,13 +8,17 @@ Developers can use existing OpenAI client libraries with SolanaLM.
 from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any, AsyncGenerator
+import logging
 import time
 import uuid
 from datetime import datetime
 
-from core.models.schemas import InferenceRequest, InferenceResponse
+from core.models.schemas import InferenceRequest
+from core.gateway.serving import serve
 from core.registry.node_registry import NodeRegistry
 from core.payments.solana_client import SolanaPaymentClient
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["OpenAI Compatible"])
 
@@ -164,19 +168,16 @@ async def list_models():
         # Keep deliberate status codes (e.g. 503 "no available nodes")
         # instead of turning them into a generic 500.
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        logger.exception("Failed to list models")
+        raise HTTPException(status_code=500, detail="Unable to list models") from exc
 
 
 @router.post("/chat/completions", response_model=ChatCompletionResponse)
 async def create_chat_completion(
-    request: ChatCompletionRequest,
-    authorization: Optional[str] = Header(None)
+    request: ChatCompletionRequest, authorization: Optional[str] = Header(None)
 ):
     """Create chat completion (OpenAI compatible)"""
-    if not node_registry or not payment_client:
-        raise HTTPException(status_code=503, detail="Service not available")
-
     # Extract wallet from authorization header
     wallet_address = extract_wallet_from_auth(authorization)
 
@@ -191,68 +192,42 @@ async def create_chat_completion(
         max_tokens=request.max_tokens or 100,
         temperature=request.temperature or 0.7,
         top_p=request.top_p or 1.0,
-        metadata={"openai_compat": True, "user": request.user}
+        metadata={"openai_compat": True, "user": request.user},
     )
 
-    try:
-        # Find best node
-        node = await node_registry.find_best_node(
-            model=request.model,
-            node_type="inference"
-        )
+    response = await serve(inference_request, node_registry, payment_client)
 
-        if not node:
-            raise HTTPException(
-                status_code=503,
-                detail="No available nodes for requested model"
+    # Convert to OpenAI format
+    completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+
+    chat_response = ChatCompletionResponse(
+        id=completion_id,
+        created=int(time.time()),
+        model=request.model,
+        choices=[
+            ChatCompletionChoice(
+                index=0,
+                message=ChatMessage(
+                    role="assistant", content=response.response.strip()
+                ),
+                finish_reason="stop",
             )
+        ],
+        usage=ChatCompletionUsage(
+            prompt_tokens=len(prompt.split()),  # Rough estimate
+            completion_tokens=response.tokens_generated,
+            total_tokens=len(prompt.split()) + response.tokens_generated,
+        ),
+    )
 
-        # Process inference
-        response = await node.process_inference(inference_request)
-
-        # Convert to OpenAI format
-        completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-
-        chat_response = ChatCompletionResponse(
-            id=completion_id,
-            created=int(time.time()),
-            model=request.model,
-            choices=[
-                ChatCompletionChoice(
-                    index=0,
-                    message=ChatMessage(
-                        role="assistant",
-                        content=response.response.strip()
-                    ),
-                    finish_reason="stop"
-                )
-            ],
-            usage=ChatCompletionUsage(
-                prompt_tokens=len(prompt.split()),  # Rough estimate
-                completion_tokens=response.tokens_generated,
-                total_tokens=len(prompt.split()) + response.tokens_generated
-            )
-        )
-
-        return chat_response
-
-    except HTTPException:
-        # Keep deliberate status codes (e.g. 503 "no available nodes")
-        # instead of turning them into a generic 500.
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return chat_response
 
 
 @router.post("/completions", response_model=CompletionResponse)
 async def create_completion(
-    request: CompletionRequest,
-    authorization: Optional[str] = Header(None)
+    request: CompletionRequest, authorization: Optional[str] = Header(None)
 ):
     """Create text completion (OpenAI compatible - legacy)"""
-    if not node_registry:
-        raise HTTPException(status_code=503, detail="Service not available")
-
     wallet_address = extract_wallet_from_auth(authorization)
 
     # Create internal inference request
@@ -263,54 +238,29 @@ async def create_completion(
         max_tokens=request.max_tokens or 100,
         temperature=request.temperature or 0.7,
         top_p=request.top_p or 1.0,
-        metadata={"openai_compat": True, "legacy_completion": True}
+        metadata={"openai_compat": True, "legacy_completion": True},
     )
 
-    try:
-        # Find best node
-        node = await node_registry.find_best_node(
-            model=request.model,
-            node_type="inference"
-        )
+    response = await serve(inference_request, node_registry, payment_client)
 
-        if not node:
-            raise HTTPException(
-                status_code=503,
-                detail="No available nodes for requested model"
-            )
+    # Convert to OpenAI format
+    completion_id = f"cmpl-{uuid.uuid4().hex[:12]}"
 
-        # Process inference
-        response = await node.process_inference(inference_request)
+    completion_response = CompletionResponse(
+        id=completion_id,
+        created=int(time.time()),
+        model=request.model,
+        choices=[
+            CompletionChoice(text=response.response, index=0, finish_reason="stop")
+        ],
+        usage=ChatCompletionUsage(
+            prompt_tokens=len(request.prompt.split()),
+            completion_tokens=response.tokens_generated,
+            total_tokens=len(request.prompt.split()) + response.tokens_generated,
+        ),
+    )
 
-        # Convert to OpenAI format
-        completion_id = f"cmpl-{uuid.uuid4().hex[:12]}"
-
-        completion_response = CompletionResponse(
-            id=completion_id,
-            created=int(time.time()),
-            model=request.model,
-            choices=[
-                CompletionChoice(
-                    text=response.response,
-                    index=0,
-                    finish_reason="stop"
-                )
-            ],
-            usage=ChatCompletionUsage(
-                prompt_tokens=len(request.prompt.split()),
-                completion_tokens=response.tokens_generated,
-                total_tokens=len(request.prompt.split()) + response.tokens_generated
-            )
-        )
-
-        return completion_response
-
-    except HTTPException:
-        # Keep deliberate status codes (e.g. 503 "no available nodes")
-        # instead of turning them into a generic 500.
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return completion_response
 
 
 # Health check endpoint

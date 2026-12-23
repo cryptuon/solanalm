@@ -41,7 +41,7 @@ existing OpenAI client at the gateway with a base-URL change. It targets the ove
 
 | Area | State today |
 |---|---|
-| Gateway + OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/v1/models` | Runs. Routing a request through a real node does not work yet: the gateway reads node replies as objects but gets a dict ([#17](https://github.com/cryptuon/solanalm/issues/17), fix in review in [#43](https://github.com/cryptuon/solanalm/pull/43)); an offline gateway-plus-node test is [#20](https://github.com/cryptuon/solanalm/issues/20) |
+| Gateway + OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/v1/models` | The gateway validates JSON node replies. An offline gateway-plus-node test is [#20](https://github.com/cryptuon/solanalm/issues/20) |
 | Inference nodes: Transformers, llama.cpp; proxy to OpenAI / Anthropic | Implemented (llama.cpp optional install) |
 | Node registry, health checks, reputation scoring | Works, in-memory; registration is unauthenticated ([#23](https://github.com/cryptuon/solanalm/issues/23)) |
 | SOL payments | **Simulated** by default. The real-transfer path needs an update for current solana-py ([#3](https://github.com/cryptuon/solanalm/issues/3)) and payer authentication ([#4](https://github.com/cryptuon/solanalm/issues/4)) |
@@ -71,9 +71,10 @@ flowchart LR
     TRN --> FL["Federated learning (core/training): aggregation real, node updates simulated"]
 ```
 
-A request carries the caller's wallet (today passed as the API key). The gateway picks a node by score from the
-registry, forwards the request, and charges the wallet per request through the payment client, which simulates the
-transfer unless real-SOL mode is enabled.
+For `/inference`, supply a Solana address in `wallet_address`. For `/v1/chat/completions` and `/v1/completions`,
+pass it as the bearer token. All three routes select a node, charge once before forwarding the request, and record
+node success or failure. Payments are simulated by default. If no node is available, the gateway returns HTTP 503
+without charging. If the node fails after charging, the gateway returns HTTP 502.
 
 ## Features
 
