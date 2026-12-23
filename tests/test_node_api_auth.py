@@ -321,3 +321,126 @@ async def test_tui_websocket_protocol(tui_client_module):
         "channels": ["logs"],
     }
     client.session.ws_connect.assert_called_once_with("wss://node.test/ws/v1/node")
+
+
+@pytest.mark.asyncio
+async def test_confirm_pending_earning_transitions_record_once():
+    from datetime import datetime, timezone
+
+    from core.nodes.api.collectors.stats_collector import EarningsRecord, StatsCollector
+
+    collector = StatsCollector(node=SimpleNamespace(stats={}))
+    await collector.record_earning(
+        EarningsRecord(
+            timestamp=datetime.now(timezone.utc),
+            amount_sol=1.5,
+            transaction_signature="sig-1",
+            status="pending",
+        )
+    )
+
+    await collector.confirm_pending_earning("sig-1", 1.5)
+
+    stats = collector.get_current_stats()
+    assert stats["total_earnings_sol"] == 1.5
+    assert stats["pending_earnings_sol"] == 0.0
+    assert stats["last_payment_received"]
+    history = collector.get_earnings_history()
+    assert history[0]["status"] == "confirmed"
+    assert history[0]["transaction_signature"] == "sig-1"
+    summary = collector.get_earnings_summary()
+    assert summary["total_earned"] == 1.5
+    assert summary["pending"] == 0.0
+    assert summary["transaction_count"] == 1
+
+    # A repeated confirmation must not move the amount again.
+    await collector.confirm_pending_earning("sig-1", 1.5)
+    assert collector.get_current_stats()["total_earnings_sol"] == 1.5
+    assert collector.get_current_stats()["pending_earnings_sol"] == 0.0
+    assert collector.get_earnings_summary()["transaction_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_pending_earning_ignores_unknown_signature_and_amount():
+    from datetime import datetime, timezone
+
+    from core.nodes.api.collectors.stats_collector import EarningsRecord, StatsCollector
+
+    collector = StatsCollector(node=SimpleNamespace(stats={}))
+    await collector.record_earning(
+        EarningsRecord(
+            timestamp=datetime.now(timezone.utc),
+            amount_sol=1.5,
+            transaction_signature="sig-1",
+            status="pending",
+        )
+    )
+
+    await collector.confirm_pending_earning("sig-unknown", 1.5)
+    await collector.confirm_pending_earning("sig-1", 2.0)
+
+    stats = collector.get_current_stats()
+    assert stats["pending_earnings_sol"] == 1.5
+    assert stats["total_earnings_sol"] == 0.0
+    assert stats["last_payment_received"] is None
+    assert collector.get_earnings_history()[0]["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_confirmations_cannot_double_count():
+    import asyncio
+    from datetime import datetime, timezone
+
+    from core.nodes.api.collectors.stats_collector import EarningsRecord, StatsCollector
+
+    collector = StatsCollector(node=SimpleNamespace(stats={}))
+    await collector.record_earning(
+        EarningsRecord(
+            timestamp=datetime.now(timezone.utc),
+            amount_sol=1.5,
+            transaction_signature="sig-1",
+            status="pending",
+        )
+    )
+
+    await asyncio.gather(
+        *(collector.confirm_pending_earning("sig-1", 1.5) for _ in range(20))
+    )
+
+    stats = collector.get_current_stats()
+    assert stats["total_earnings_sol"] == 1.5
+    assert stats["pending_earnings_sol"] == 0.0
+    assert collector.get_earnings_summary()["transaction_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_operator_earnings_endpoints_reflect_confirmation(operator):
+    from datetime import datetime, timezone
+
+    from core.nodes.api.collectors.stats_collector import EarningsRecord
+
+    client, api, _, headers, _ = operator
+    await api.stats_collector.record_earning(
+        EarningsRecord(
+            timestamp=datetime.now(timezone.utc),
+            amount_sol=0.25,
+            transaction_signature="sig-ops",
+            status="pending",
+        )
+    )
+    await api.stats_collector.confirm_pending_earning("sig-ops", 0.25)
+
+    stats = client.get("/api/v1/node/stats", headers=headers)
+    assert stats.status_code == 200
+    assert stats.json()["total_earnings_sol"] == 0.25
+    assert stats.json()["pending_earnings_sol"] == 0.0
+    assert stats.json()["last_payment_received"]
+
+    summary = client.get("/api/v1/node/stats/earnings/summary", headers=headers).json()
+    assert summary["total_earned"] == 0.25
+    assert summary["pending"] == 0.0
+    assert summary["transaction_count"] == 1
+
+    history = client.get("/api/v1/node/stats/earnings", headers=headers).json()
+    assert history["earnings"][0]["status"] == "confirmed"
+    assert history["earnings"][0]["transaction_signature"] == "sig-ops"
