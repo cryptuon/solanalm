@@ -35,11 +35,25 @@ class NodeStatus(str, Enum):
 
 # Request/Response Models
 
+
+class ChatMessage(BaseModel):
+    role: str = Field(..., description="Role: system, user, assistant")
+    content: str = Field(..., description="Message content")
+
+
+class ChatCompletionUsage(BaseModel):
+    prompt_tokens: int = Field(ge=0, strict=True)
+    completion_tokens: int = Field(ge=0, strict=True)
+    total_tokens: int = Field(ge=0, strict=True)
+
+
 class InferenceRequest(BaseModel):
     """Request for LLM inference"""
     request_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     model: str = Field(..., description="Model identifier")
     prompt: str = Field(..., description="Input prompt")
+    messages: Optional[List[ChatMessage]] = None
+    stop: str | list[str] | None = None
     max_tokens: int = Field(default=100, ge=1, le=4000)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     top_p: float = Field(default=0.9, ge=0.0, le=1.0)
@@ -54,6 +68,7 @@ class InferenceResponse(BaseModel):
     response: str
     processing_time: float
     tokens_generated: int
+    usage: Optional[ChatCompletionUsage] = None
     cost_sol: float
     node_id: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

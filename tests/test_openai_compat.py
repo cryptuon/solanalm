@@ -35,6 +35,7 @@ def mock_registry():
     mock_response = AsyncMock()
     mock_response.response = "Hello! How can I help you today?"
     mock_response.tokens_generated = 10
+    mock_response.usage = None
     mock_response.cost_sol = 0.001
     mock_response.node_id = "test-node"
     mock_response.processing_time = 0.5

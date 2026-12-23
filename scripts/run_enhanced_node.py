@@ -28,10 +28,19 @@ logger = logging.getLogger(__name__)
 async def main():
     parser = argparse.ArgumentParser(description="Run Enhanced SolanaLM Node")
 
-    parser.add_argument("--backend",
-                       choices=["transformers", "llama_cpp", "openai", "ollama", "custom"],
-                       default="transformers",
-                       help="Model backend to use")
+    parser.add_argument(
+        "--backend",
+        choices=[
+            "transformers",
+            "llama_cpp",
+            "openai",
+            "openai_compatible",
+            "ollama",
+            "custom",
+        ],
+        default="transformers",
+        help="Model backend to use",
+    )
 
     parser.add_argument("--node-id", required=True, help="Unique node identifier")
     parser.add_argument("--wallet", required=True, help="Solana wallet address")
@@ -42,6 +51,7 @@ async def main():
     parser.add_argument("--model", help="Model name or path")
     parser.add_argument("--model-path", help="Path to model file (for llama.cpp)")
     parser.add_argument("--api-key", help="API key (for OpenAI/Anthropic)")
+    parser.add_argument("--base-url", help="OpenAI-compatible API root including /v1")
     parser.add_argument("--api-url", help="API URL (for custom APIs)")
 
     args = parser.parse_args()
@@ -79,6 +89,22 @@ async def main():
                 model_path=args.model_path,
                 port=args.port
             )
+
+        elif args.backend == "openai_compatible":
+            if not args.base_url or not args.model:
+                parser.error("--base-url and --model required for openai_compatible")
+
+            node = EnhancedInferenceNode(
+                node_id=args.node_id,
+                wallet_address=args.wallet,
+                gateway_url=args.gateway,
+                backend=ModelBackend.OPENAI_COMPATIBLE,
+                model_name=args.model,
+                base_url=args.base_url,
+                api_key=args.api_key,
+                port=args.port,
+            )
+            await node.initialize()
 
         elif args.backend == "openai":
             if not args.api_key:

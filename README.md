@@ -329,6 +329,50 @@ node = EnhancedInferenceNode(
 )
 ```
 
+### OpenAI-compatible inference nodes
+
+The `openai_compatible` backend connects to a running chat server. Include
+`/v1` in `--base-url` and use an exact model ID from its `GET /v1/models`
+response. Add `--api-key` if the upstream requires bearer authentication.
+The node checks the model before registering with the gateway. Set
+`PUBLIC_URL` to the node's reachable URL for a remote gateway. The node
+forwards chat roles, sampling options and stop sequences, and uses the
+upstream token counts for usage and the completion charge. A response
+without valid usage fails the request.
+
+These commands were tested with the development gateway and simulated
+payments. Run each long-lived command in a separate terminal.
+
+```sh
+SOLANALM_ENVIRONMENT=development uvicorn core.gateway.server:app --port 8001
+```
+
+**llama.cpp llama-server** (CPU, Qwen2.5 0.5B). Set `GGUF` to your local
+model file and put `llama-server` on your path.
+
+```sh
+llama-server -m "$GGUF" --alias local-qwen --port 8000 -ngl 0
+python scripts/run_enhanced_node.py --backend openai_compatible --base-url http://localhost:8000/v1 \
+  --model local-qwen --node-id node1 --wallet demo-wallet --port 8100
+```
+
+**Ollama /v1** with an already running local Ollama service and the model
+`qwen2.5-0.5b:latest` installed.
+
+```sh
+python scripts/run_enhanced_node.py --backend openai_compatible --base-url http://localhost:11434/v1 \
+  --model qwen2.5-0.5b:latest --node-id node2 --wallet demo-wallet --port 8101
+```
+
+Verify both routes through the gateway with the same prompt.
+
+```sh
+for model in local-qwen qwen2.5-0.5b:latest; do
+  curl -fsS http://localhost:8001/v1/chat/completions -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello\"}],\"temperature\":0,\"max_tokens\":16,\"stop\":[\"END\"]}"
+done
+```
+
 ### Health and monitoring
 
 ```bash
