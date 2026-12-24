@@ -425,19 +425,19 @@ asyncio.run(main())
 
 #### OpenAI Compatibility
 ```python
-from solanalm_client import OpenAICompatibleClient
+from openai import OpenAI
 
-client = OpenAICompatibleClient(
+# There is no dedicated SDK class: point the official OpenAI SDK at the gateway.
+client = OpenAI(
     base_url="http://localhost:8001/v1",
-    api_key="your-solana-wallet-address"
+    api_key="your-solana-wallet-address",  # sent as the bearer token; an "sk-" prefix is stripped
 )
 
 response = client.chat.completions.create(
     model="microsoft/DialoGPT-small",
-    messages=[
-        {"role": "user", "content": "Hello!"}
-    ]
+    messages=[{"role": "user", "content": "Hello!"}],
 )
+print(response.choices[0].message.content)
 ```
 
 ## Error Codes

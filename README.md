@@ -44,7 +44,7 @@ existing OpenAI client at the gateway with a base-URL change. It targets the ove
 | Gateway + OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/v1/models` | The gateway validates JSON node replies. An offline gateway-plus-node test is [#20](https://github.com/cryptuon/solanalm/issues/20) |
 | Inference nodes: Transformers, llama.cpp; proxy to OpenAI / Anthropic | Implemented (llama.cpp optional install) |
 | Node registry, health checks, reputation scoring | Works, in-memory; registration is unauthenticated ([#23](https://github.com/cryptuon/solanalm/issues/23)) |
-| SOL payments | **Simulated** by default. The real-transfer path needs an update for current solana-py ([#3](https://github.com/cryptuon/solanalm/issues/3)) and payer authentication ([#4](https://github.com/cryptuon/solanalm/issues/4)) |
+| SOL payments | **Simulated** by default. The real-transfer path now uses the current solders transaction API ([#83](https://github.com/cryptuon/solanalm/pull/83), closes [#3](https://github.com/cryptuon/solanalm/issues/3)); it still needs payer authentication ([#4](https://github.com/cryptuon/solanalm/issues/4)) before it is safe to enable |
 | x402 payments at the gateway | **Planned** ([#48](https://github.com/cryptuon/solanalm/issues/48)) |
 | On-chain program (escrow, audit trail) | **Planned**; nothing is deployed |
 | Federated learning | Aggregation algorithms (FedAvg, FedProx, FedAdam, SCAFFOLD) run in-process; the coordinator **simulates** node updates ([#8](https://github.com/cryptuon/solanalm/issues/8)) |
@@ -65,7 +65,7 @@ flowchart LR
     REG --> PRX["Proxy nodes (core/nodes/proxy): OpenAI, Anthropic"]
     REG --> TRN["Training nodes (core/nodes/training)"]
     GW --> PAY["SOL payments (core/payments/solana_client.py), simulated by default"]
-    PAY -.-> SOL["Real SOL transfers (needs #3 and #4)"]
+    PAY -.-> SOL["Real SOL transfers (needs payer auth, #4)"]
     GW -.-> X402["x402 payments (planned, #48)"]
     PAY -.-> PROG["On-chain escrow and audit trail (planned)"]
     TRN --> FL["Federated learning (core/training): aggregation real, node updates simulated"]
@@ -88,7 +88,8 @@ without charging. If the node fails after charging, the gateway returns HTTP 502
 | Treasury key storage (env, file, encrypted file, memory) | ✅ works | [`key_storage.py`](core/payments/key_storage.py) |
 | Federated aggregation: FedAvg, FedProx, FedAdam, SCAFFOLD | ✅ works in-process | [`core/training/`](core/training/) |
 | Federated rounds with real node updates | 🚧 in progress | [#8](https://github.com/cryptuon/solanalm/issues/8) |
-| Real-SOL payments with payer authentication | 🚧 in progress | [#3](https://github.com/cryptuon/solanalm/issues/3), [#4](https://github.com/cryptuon/solanalm/issues/4) |
+| Real-SOL transfer path on the current solders API | ✅ updated, covered by offline tests | [#83](https://github.com/cryptuon/solanalm/pull/83) |
+| Payer authentication before real-SOL mode | 🚧 in progress | [#4](https://github.com/cryptuon/solanalm/issues/4) |
 | Streaming, tools and accurate usage (OpenAI parity) | 📋 planned | [#32](https://github.com/cryptuon/solanalm/issues/32) |
 | x402 payments at the gateway | 📋 planned | [#48](https://github.com/cryptuon/solanalm/issues/48) |
 | Signed inference attestations | 📋 planned | [#34](https://github.com/cryptuon/solanalm/issues/34) |
