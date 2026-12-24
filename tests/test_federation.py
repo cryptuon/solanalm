@@ -18,7 +18,7 @@ import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.training.federation import FederatedLearningCoordinator, TrainingRound
-from core.training.model_aggregation import ModelAggregator, FederatedAveraging
+from core.training.model_aggregation import ModelAggregator, FederatedAveraging, RobustAggregation
 from core.models.schemas import NodeCapabilities, TrainingUpdate, HardwareSpecs, PricingConfig
 
 
@@ -352,6 +352,63 @@ class TestModelAggregation:
         invalid_updates = mock_model_updates + [invalid_update]
         valid = aggregator.validate_updates(invalid_updates)
         assert not valid, "Updates with mismatched keys should fail validation"
+
+    @pytest.mark.parametrize(
+        "tensor",
+        [
+            [[1.0, 2.0], [3.0]],
+            [1.0, [2.0]],
+            [[1.0, 2.0], 3.0],
+            [[1.0, 2.0], [3.0, 4.0], [5.0]],
+        ],
+    )
+    @pytest.mark.parametrize("bad_index", [0, 1])
+    def test_validation_rejects_ragged_and_mixed_tensors(
+        self, aggregator, mock_model_updates, tensor, bad_index
+    ):
+        mock_model_updates[bad_index].model_weights["layer1.weight"] = tensor
+
+        assert aggregator.validate_updates(mock_model_updates) is False
+
+    def test_missing_nested_shape_in_later_update_is_rejected(self, aggregator, mock_model_updates):
+        mock_model_updates[0].model_weights["layer1.weight"] = [1.0, 2.0]
+        mock_model_updates[2].model_weights["layer1.weight"] = [[1.0], [2.0]]
+
+        assert aggregator.validate_updates(mock_model_updates) is False
+
+    @pytest.mark.parametrize("method", ["coordinate_wise_median", "trimmed_mean"])
+    @pytest.mark.parametrize("bad_index", [0, 1, 2])
+    def test_robust_aggregation_rejects_malformed_updates(
+        self, mock_model_updates, method, bad_index
+    ):
+        mock_model_updates[bad_index].model_weights["layer1.weight"] = [[1.0, 2.0], [3.0]]
+        aggregator = RobustAggregation()
+
+        with pytest.raises(ValueError):
+            aggregator.aggregate(mock_model_updates, robustness_method=method)
+
+    def test_robust_aggregation_accepts_valid_scalar_vector_and_matrix(self):
+        updates = [
+            TrainingUpdate(
+                node_id=f"node-{i}",
+                round_id="round-valid",
+                model_weights={
+                    "scalar": float(i),
+                    "vector": [float(i), float(i + 1)],
+                    "matrix": [[float(i), float(i + 10)], [float(i + 20), float(i + 30)]],
+                },
+                training_metrics={"loss": 1.0, "samples_trained": 100},
+                update_size_mb=1.0,
+            )
+            for i in (1, 2, 3)
+        ]
+        aggregator = RobustAggregation()
+
+        for method in ("coordinate_wise_median", "trimmed_mean"):
+            result = aggregator.aggregate(updates, robustness_method=method)
+            assert result["scalar"] == 2.0
+            assert result["vector"] == [2.0, 3.0]
+            assert result["matrix"] == [[2.0, 12.0], [22.0, 32.0]]
 
     def test_byzantine_fault_tolerance(self, federated_averaging, mock_model_updates):
         """Test handling of Byzantine (malicious) updates"""
