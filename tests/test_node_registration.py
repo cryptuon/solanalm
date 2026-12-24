@@ -711,3 +711,22 @@ async def test_health_check_batch_continues_when_registration_changes(monkeypatc
     assert "node-a" not in registry.node_metrics
     assert caps_b.status == NodeStatus.ONLINE
     assert registry.node_metrics["node-b"]["health_checks_passed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_network_average_response_time_uses_recorded_metrics(monkeypatch):
+    registry = NodeRegistry()
+    node_a = await _register_node(registry, monkeypatch, node_id="node-a")
+    node_b = await _register_node(registry, monkeypatch, node_id="node-b")
+
+    empty_stats = await registry.get_network_stats()
+    assert empty_stats.average_response_time == 0.0
+
+    await registry.update_node_metrics(node_a.node_id, 1, latency=1.0)
+    await registry.update_node_metrics(node_a.node_id, 1, latency=1.0)
+    await registry.update_node_metrics(node_b.node_id, 1, latency=4.0)
+
+    stats = await registry.get_network_stats()
+    assert node_a.total_requests_served == 0
+    assert node_b.total_requests_served == 0
+    assert stats.average_response_time == pytest.approx(2.0)
