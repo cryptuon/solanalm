@@ -33,22 +33,22 @@ response = client.chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
-### Using the SolanaLM Compatibility Client
+### Using the SolanaLM Compatibility Wrapper
+
+`client/python/openai_compat.py` has a small `SolanaLMOpenAI` wrapper in the style of the legacy
+(pre-1.0) OpenAI module API. Run from the repo root with `client/python` on `PYTHONPATH`:
 
 ```python
-from client.python.openai_compat import OpenAICompatibleClient
+from openai_compat import SolanaLMOpenAI
 
-client = OpenAICompatibleClient(
-    base_url="http://localhost:8001/v1",
-    api_key="your-solana-wallet-address"
-)
+SolanaLMOpenAI.api_key = "your-solana-wallet-address"
+SolanaLMOpenAI.api_base = "http://localhost:8001/v1"
 
-response = client.chat.completions.create(
+response = SolanaLMOpenAI.ChatCompletion.create(
     model="microsoft/DialoGPT-small",
-    messages=[{"role": "user", "content": "Hello!"}]
+    messages=[{"role": "user", "content": "Hello!"}],
 )
-
-print(response.choices[0].message.content)
+print(response.choices[0]["message"]["content"]  # choices are plain dicts)
 ```
 
 ## Endpoint Mapping
