@@ -208,13 +208,18 @@ class NodeRegistry:
         )
 
         all_models = set()
-        total_response_time = 0.0
-        total_requests = 0
 
         for node in self.nodes.values():
             all_models.update(node.supported_models)
-            total_response_time += node.average_response_time * node.total_requests_served
-            total_requests += node.total_requests_served
+
+        total_response_time = sum(
+            metrics.get("total_response_time", 0.0)
+            for metrics in self.node_metrics.values()
+        )
+        total_requests = sum(
+            metrics.get("total_requests", 0)
+            for metrics in self.node_metrics.values()
+        )
 
         average_response_time = total_response_time / max(total_requests, 1)
 
