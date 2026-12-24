@@ -28,6 +28,7 @@ No version has been tagged yet. SolanaLM is experimental: payments are simulated
 - Node capability serialization and registration (#44).
 - The enhanced inference node's response, and startup without PyTorch (#47).
 - Solana address handling with current `solana-py`/`solders`.
+- Sample-weighted aggregation rejects negative, non-numeric and non-finite `samples_trained` values and an all-zero total with a `ValueError`, instead of dividing by zero or producing negative weights (#76).
 
 ### Security
 

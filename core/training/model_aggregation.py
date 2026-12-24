@@ -8,6 +8,8 @@ Byzantine faults.
 """
 
 import logging
+import math
+import numbers
 import statistics
 import json
 import gzip
@@ -148,8 +150,25 @@ class ModelAggregator:
 
         elif strategy == "samples":
             # Weight by number of training samples
-            sample_counts = [u.training_metrics.get("samples_trained", 1) for u in updates]
+            sample_counts = []
+            for u in updates:
+                count = u.training_metrics.get("samples_trained", 1)
+                if (
+                    isinstance(count, bool)
+                    or not isinstance(count, numbers.Real)
+                    or not math.isfinite(count)
+                    or count < 0
+                ):
+                    raise ValueError(
+                        f"samples_trained must be a finite, non-negative number, "
+                        f"got {count!r} from node {u.node_id}"
+                    )
+                sample_counts.append(count)
             total_samples = sum(sample_counts)
+            if total_samples == 0:
+                raise ValueError(
+                    "samples_trained is zero for every update; cannot weight by samples"
+                )
             return [count / total_samples for count in sample_counts]
 
         elif strategy == "performance":

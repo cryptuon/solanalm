@@ -291,6 +291,47 @@ class TestModelAggregation:
         node2_weight = 1200 / total_samples
         assert node2_weight > 1/3, "Node with more samples should have higher weight"
 
+    @pytest.mark.parametrize(
+        "bad_count",
+        [-1, -0.5, "1000", None, True, float("nan"), float("inf"), float("-inf")],
+    )
+    def test_samples_weighting_rejects_invalid_sample_counts(
+        self, federated_averaging, mock_model_updates, bad_count
+    ):
+        """Negative, non-numeric and non-finite counts are rejected, naming samples_trained"""
+        mock_model_updates[1].training_metrics["samples_trained"] = bad_count
+
+        with pytest.raises(ValueError, match="samples_trained") as excinfo:
+            federated_averaging.aggregate(mock_model_updates, weighting_strategy="samples")
+        assert "node-2" in str(excinfo.value)
+
+    def test_samples_weighting_rejects_an_all_zero_total(self, federated_averaging, mock_model_updates):
+        """An all-zero sample total is a descriptive error, not ZeroDivisionError"""
+        for update in mock_model_updates:
+            update.training_metrics["samples_trained"] = 0
+
+        with pytest.raises(ValueError, match="samples_trained is zero for every update"):
+            federated_averaging.aggregate(mock_model_updates, weighting_strategy="samples")
+
+    def test_samples_weighting_gives_zero_counts_zero_weight(self, federated_averaging, mock_model_updates):
+        """A zero-count update contributes nothing when the others have samples"""
+        mock_model_updates[2].training_metrics["samples_trained"] = 0
+
+        aggregated = federated_averaging.aggregate(mock_model_updates, weighting_strategy="samples")
+
+        expected_00 = (1.0 * 1000 + 1.2 * 1200) / 2200
+        assert abs(aggregated["layer1.weight"][0][0] - expected_00) < 1e-9
+
+    def test_samples_weighting_defaults_a_missing_count_to_one(self, aggregator, mock_model_updates):
+        """A missing samples_trained keeps the existing default of one"""
+        del mock_model_updates[0].training_metrics["samples_trained"]
+        mock_model_updates[1].training_metrics["samples_trained"] = 1
+        mock_model_updates[2].training_metrics["samples_trained"] = 2
+
+        weights = aggregator._calculate_aggregation_weights(mock_model_updates, "samples")
+
+        assert weights == [0.25, 0.25, 0.5]
+
     def test_model_validation(self, aggregator, mock_model_updates):
         """Test model update validation"""
         # Test valid updates
