@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from core.models.schemas import InferenceRequest, InferenceResponse
 from core.payments.exceptions import InvalidWalletAddressError
 from core.payments.solana_client import SolanaPaymentClient
-from core.registry.node_registry import NetworkNode, NodeRegistry
+from core.registry.node_registry import NetworkNode, NodeRegistry, NodeError
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +54,15 @@ async def serve(
         result = await node.process_inference(request)
         response = InferenceResponse.model_validate(result)
     except Exception as exc:
-        logger.exception("Inference failed on node %s", node.node_id)
+        if isinstance(exc, NodeError):
+            logger.warning("Inference failed on node %s: %s", node.node_id, exc.detail)
+        else:
+            logger.exception("Inference failed on node %s", node.node_id)
         await node_registry.update_node_metrics(
             node.node_id, request_count=1, success=False
         )
+        if isinstance(exc, NodeError):
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         raise HTTPException(status_code=502, detail="Inference node failed") from exc
 
     await node_registry.update_node_metrics(
