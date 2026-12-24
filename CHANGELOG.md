@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+No version has been tagged yet. SolanaLM is experimental: payments are simulated by default and there is no on-chain program yet.
+
+### Added
+
+- An OpenAI-compatible gateway (`/v1/chat/completions`, `/v1/completions`) that routes to registered inference nodes and meters each request for payment in SOL.
+- Federated-learning aggregation (FedAvg, FedProx, FedAdam, SCAFFOLD), run in-process; the coordinator simulates node updates.
+- A web frontend and an operator Terminal UI.
+- GitHub Actions CI (flake8 fatal checks and pytest on Python 3.12).
+
+### Changed
+
+- Payments run as an offline simulation by default; airdrops are opt-in (#42).
+- The SOLALM token design was withdrawn from the whitepaper and planning notes; the project has no token.
+- The docs state what works today and no longer make unbacked claims.
+
+### Fixed
+
+- Exact SOL to lamport conversion (#36).
+- Node capability serialization and registration (#44).
+- The enhanced inference node's response, and startup without PyTorch (#47).
+- Solana address handling with current `solana-py`/`solders`.
+
+### Security
+
+- The node operator API and WebSocket require authentication (#41).
+- Wallet sign-in is protected against replay (#40).
+- Encrypted treasury keyfiles use random salts (#39), are created owner-only, and the treasury secret key is no longer logged.
+
+[Unreleased]: https://github.com/cryptuon/solanalm/commits/main

@@ -17,6 +17,7 @@ python -m pytest tests/test_federation.py -q                         # one file
 python -m pytest -q -rxX                                             # show xfail reasons
 ```
 
+- Run the real gateway with `uvicorn core.gateway.server:app`. `scripts/run_gateway.py` is a canned-response mock demo, not the gateway — do not test against it.
 - Poetry (`poetry install`) is the documented dev setup, but it cannot install the root package yet (see #7). CI uses pip and `requirements-ci.txt`; keep that file in sync with `[tool.poetry.dependencies]` in `pyproject.toml`.
 - Tests must not need the network, a real Solana RPC, model downloads or GPUs. Use the `offline_rpc` fixture in `tests/conftest.py` for anything that constructs `SolanaPaymentClient` or `WalletManager`.
 - `scripts/test_*.py` are manual scripts that need a running gateway; they are not part of the test suite.

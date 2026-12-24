@@ -352,13 +352,39 @@ class _FakeAsyncClient:
     """Stand-in for solana.rpc.async_api.AsyncClient so tests never hit a real RPC."""
 
     def __init__(self, *args, **kwargs):
-        pass
+        self.balance = 0
+        self.transactions = []
+        self.expire_first = False
 
     async def is_connected(self):
         return True
 
     async def get_balance(self, *args, **kwargs):
-        return _FakeRpcResponse(0)
+        return _FakeRpcResponse(self.balance)
+
+    async def get_latest_blockhash(self, commitment=None):
+        from solders.hash import Hash
+        from solders.rpc.responses import RpcBlockhash
+
+        return _FakeRpcResponse(RpcBlockhash(Hash.new_unique(), 100))
+
+    async def send_transaction(self, txn, opts=None):
+        self.transactions.append(txn)
+        if self.expire_first and len(self.transactions) == 1:
+            raise RuntimeError("Blockhash expired")
+        return _FakeRpcResponse(txn.signatures[0])
+
+    async def get_signature_statuses(self, signatures):
+        from solders.transaction_status import (
+            TransactionConfirmationStatus,
+            TransactionStatus,
+        )
+
+        assert signatures == self.transactions[-1].signatures
+        status = TransactionStatus(
+            slot=42, confirmation_status=TransactionConfirmationStatus.Confirmed
+        )
+        return _FakeRpcResponse([status])
 
     async def request_airdrop(self, *args, **kwargs):
         return _FakeRpcResponse(None)

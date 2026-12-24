@@ -5,7 +5,7 @@ This router provides REST and WebSocket endpoints that both
 the TUI and web dashboard consume. Also serves the Vue.js frontend.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import asyncio
@@ -39,6 +39,8 @@ class NodeAPIRouter:
 
     Usage:
         node_api = NodeAPIRouter(node)
+        # Enter node_api.start()/stop() from the app's lifespan, then mount it:
+        app = FastAPI(lifespan=lifespan)
         node_api.mount_to_app(app)
     """
 
@@ -138,6 +140,8 @@ class NodeAPIRouter:
         """
         Mount the API router to a FastAPI application.
 
+        The owning application's lifespan must call ``start()`` and ``stop()``.
+
         Args:
             app: The FastAPI application instance
             serve_frontend: Whether to serve the Vue.js frontend (default: True)
@@ -169,14 +173,8 @@ class NodeAPIRouter:
         if serve_frontend:
             self._mount_frontend(app)
 
-        # Add startup/shutdown events
-        @app.on_event("startup")
-        async def startup_node_api():
-            await self.start()
-
-        @app.on_event("shutdown")
-        async def shutdown_node_api():
-            await self.stop()
+        # start()/stop() are driven by the owning app's lifespan,
+        # because mount_to_app cannot add a lifespan to an existing app.
 
         logger.info("NodeAPIRouter mounted to FastAPI app")
 
@@ -325,7 +323,7 @@ class NodeAPIRouter:
 
         record = RequestRecord(
             request_id=request_id,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
@@ -362,7 +360,7 @@ class NodeAPIRouter:
         from .collectors.stats_collector import EarningsRecord
 
         record = EarningsRecord(
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             amount_sol=amount_sol,
             transaction_signature=transaction_signature,
             request_id=request_id,
@@ -399,7 +397,7 @@ class NodeAPIRouter:
             "status": status,
             "progress": progress,
             "loss": loss,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
     def add_log(

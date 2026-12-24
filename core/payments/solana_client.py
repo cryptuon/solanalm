@@ -10,14 +10,16 @@ import logging
 import os
 import random
 from typing import Optional, Dict, Any, List
-from datetime import datetime
+from datetime import datetime, timezone
 
 from solana.rpc.async_api import AsyncClient
-from solana.rpc.commitment import Confirmed, Finalized
-from solders.keypair import Keypair
+from solana.rpc.commitment import Confirmed
+from solders.message import Message
+from solders.signature import Signature
 from solders.pubkey import Pubkey as PublicKey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import Transaction
+from solders.transaction_status import TransactionConfirmationStatus
 from solana.rpc.types import TxOpts
 
 from core.models.schemas import PaymentRequest, PaymentResult
@@ -226,7 +228,7 @@ class SolanaPaymentClient:
     ) -> PaymentResult:
         """Simulate payment for development mode"""
         # Generate fake signature
-        fake_signature = f"sim_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}_{random.randint(1000, 9999)}"
+        fake_signature = f"sim_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{random.randint(1000, 9999)}"
 
         logger.info(
             f"[SIMULATED] Payment: {lamports_to_sol(lamports):.6f} SOL "
@@ -242,7 +244,7 @@ class SolanaPaymentClient:
             from_wallet=str(from_pubkey),
             to_wallet=str(to_pubkey),
             block_height=1000 + random.randint(1, 1000),
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             status="confirmed"
         )
 
@@ -275,9 +277,6 @@ class SolanaPaymentClient:
             lamports=lamports
         )
 
-        # Sign with treasury keypair
-        transaction.sign(self.wallet_manager.treasury_keypair)
-
         # Send with retry
         signature = await self._send_with_retry(transaction)
 
@@ -295,7 +294,7 @@ class SolanaPaymentClient:
             from_wallet=str(self.wallet_manager.treasury_pubkey),
             to_wallet=str(to_pubkey),
             block_height=block_height,
-            timestamp=datetime.utcnow(),
+            timestamp=datetime.now(timezone.utc),
             status="confirmed"
         )
 
@@ -322,13 +321,12 @@ class SolanaPaymentClient:
             )
         )
 
-        # Build transaction
-        transaction = Transaction()
-        transaction.add(transfer_ix)
-        transaction.recent_blockhash = recent_blockhash
-        transaction.fee_payer = from_pubkey
-
-        return transaction
+        message = Message.new_with_blockhash(
+            [transfer_ix], from_pubkey, recent_blockhash
+        )
+        return Transaction(
+            [self.wallet_manager.treasury_keypair], message, recent_blockhash
+        )
 
     async def _send_with_retry(
         self,
@@ -346,11 +344,7 @@ class SolanaPaymentClient:
                     preflight_commitment=Confirmed
                 )
 
-                response = await self.client.send_transaction(
-                    transaction,
-                    self.wallet_manager.treasury_keypair,
-                    opts=opts
-                )
+                response = await self.client.send_transaction(transaction, opts=opts)
 
                 if response.value:
                     return str(response.value)
@@ -369,7 +363,11 @@ class SolanaPaymentClient:
                         available=0
                     )
 
-                if "blockhash" in error_str and "expired" in error_str:
+                if "blockhash" in error_str and (
+                    "expired" in error_str
+                    or "not found" in error_str
+                    or "notfound" in error_str
+                ):
                     # Rebuild transaction with new blockhash
                     logger.warning("Blockhash expired, rebuilding transaction...")
                     transaction = await self._rebuild_transaction(transaction)
@@ -395,13 +393,12 @@ class SolanaPaymentClient:
         # Get new blockhash
         blockhash_response = await self.client.get_latest_blockhash(commitment=Confirmed)
 
-        # Create new transaction with same instructions
-        new_transaction = Transaction()
-        new_transaction.instructions = old_transaction.instructions
-        new_transaction.recent_blockhash = blockhash_response.value.blockhash
-        new_transaction.fee_payer = old_transaction.fee_payer
-
-        return new_transaction
+        # The constructor updates the message blockhash before signing.
+        return Transaction(
+            [self.wallet_manager.treasury_keypair],
+            old_transaction.message,
+            blockhash_response.value.blockhash,
+        )
 
     async def _wait_for_confirmation(
         self,
@@ -412,10 +409,11 @@ class SolanaPaymentClient:
         timeout = timeout or self.tx_timeout_seconds
         start_time = asyncio.get_event_loop().time()
         last_status = None
+        tx_signature = Signature.from_string(signature)
 
         while (asyncio.get_event_loop().time() - start_time) < timeout:
             try:
-                response = await self.client.get_signature_statuses([signature])
+                response = await self.client.get_signature_statuses([tx_signature])
 
                 if response.value and response.value[0]:
                     status = response.value[0]
@@ -427,15 +425,11 @@ class SolanaPaymentClient:
                             error=str(status.err)
                         )
 
-                    if status.confirmation_status in ["confirmed", "finalized"]:
-                        # Get block height
-                        tx_response = await self.client.get_transaction(
-                            signature,
-                            commitment=Confirmed
-                        )
-                        if tx_response.value:
-                            return tx_response.value.slot
-                        return 0
+                    if last_status in (
+                        TransactionConfirmationStatus.Confirmed,
+                        TransactionConfirmationStatus.Finalized,
+                    ):
+                        return status.slot
 
             except TransactionFailedError:
                 raise
@@ -447,7 +441,7 @@ class SolanaPaymentClient:
         raise TransactionTimeoutError(
             signature=signature,
             timeout_seconds=timeout,
-            last_status=last_status
+            last_status=str(last_status) if last_status is not None else None,
         )
 
     async def get_balance(self, wallet_address: str) -> float:

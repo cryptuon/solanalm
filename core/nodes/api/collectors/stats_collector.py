@@ -4,7 +4,7 @@ Statistics collector for node metrics aggregation
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import asyncio
 import logging
@@ -45,7 +45,7 @@ class StatsCollector:
         self.node = node
         self.request_history: deque[RequestRecord] = deque(maxlen=max_request_history)
         self.earnings_history: deque[EarningsRecord] = deque(maxlen=max_earnings_history)
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         self._lock = asyncio.Lock()
 
         # Aggregated stats
@@ -76,7 +76,7 @@ class StatsCollector:
 
     def get_current_stats(self) -> Dict[str, Any]:
         """Get current aggregated statistics"""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         hour_ago = now - timedelta(hours=1)
         day_ago = now - timedelta(days=1)
 
@@ -193,7 +193,7 @@ class StatsCollector:
 
     def get_earnings_summary(self) -> Dict[str, Any]:
         """Get earnings summary with breakdown"""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week_ago = now - timedelta(days=7)
         month_ago = now - timedelta(days=30)

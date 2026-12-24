@@ -1,29 +1,51 @@
-# SolanaLM: Decentralized AI Network on Solana
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img src=".github/assets/banner-light.svg" alt="SolanaLM: OpenAI-compatible LLM inference, paid per request on Solana" width="100%">
+  </picture>
+</p>
 
-> **Experimental (v0.1.x).** SolanaLM is a reference implementation, not a running
-> network. Payments are simulated by default, there is no on-chain program yet, and
-> APIs and schemas may change between releases. See [Status](#status) for what works
-> today. Issues and PRs welcome.
+<p align="center">
+  <a href="https://github.com/cryptuon/solanalm/actions/workflows/ci.yml"><img src="https://github.com/cryptuon/solanalm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental"></a>
+  <img src="https://img.shields.io/badge/token-none-lightgrey" alt="Token: none">
+  <img src="https://img.shields.io/badge/python-3.12+-blue?logo=python&logoColor=white" alt="Python 3.12+">
+  <a href="https://github.com/cryptuon/solanalm/issues?q=is%3Aopen+label%3A%22good+first+issue%22"><img src="https://img.shields.io/github/issues/cryptuon/solanalm/good%20first%20issue?label=good%20first%20issues" alt="Good first issues"></a>
+  <a href="https://github.com/cryptuon/solanalm/discussions"><img src="https://img.shields.io/github/discussions/cryptuon/solanalm" alt="Discussions"></a>
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![CI](https://github.com/cryptuon/solanalm/actions/workflows/ci.yml/badge.svg)](https://github.com/cryptuon/solanalm/actions/workflows/ci.yml)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![Poetry](https://img.shields.io/badge/dependency-poetry-blue)](https://python-poetry.org/)
+<p align="center">
+  <a href="https://docs.cryptuon.com/solanalm/">Docs</a> ·
+  <a href="https://solanalm.cryptuon.com/">Website</a> ·
+  <a href="https://github.com/orgs/cryptuon/projects/1">Roadmap board</a> ·
+  <a href="https://github.com/cryptuon/solanalm/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/cryptuon/talent">Talent hub</a>
+</p>
 
-**[🌐 Site](https://solanalm.cryptuon.com/) · [📚 Docs](https://docs.cryptuon.com/solanalm/) · [🗺️ Roadmap](ROADMAP.md) · [🔬 Cryptuon Research](https://github.com/cryptuon)**
+**Experimental OpenAI-compatible LLM inference network on Solana with per-request SOL payments and federated learning.**
 
-**Experimental OpenAI-compatible LLM inference network on Solana with per-request SOL payments and federated learning.** SolanaLM routes OpenAI-style requests from a FastAPI gateway to registered inference nodes (local Transformers / llama.cpp, or proxied OpenAI / Anthropic), and meters each request for payment in SOL. The design goal is that GPU operators earn SOL for serving inference and for contributing to federated training rounds, while developers point an existing OpenAI client at the gateway with a base-URL change. Today payments run in simulation mode and federated rounds are simulated in-process; see [Status](#status).
+SolanaLM routes OpenAI-style requests from a FastAPI gateway, through a node registry, to inference nodes (local
+Transformers / llama.cpp, or proxied OpenAI / Anthropic), and meters each request for payment in SOL. The design goal
+is that GPU operators earn SOL for serving inference and contributing to federated training, while developers point an
+existing OpenAI client at the gateway with a base-URL change. It targets the overlap of **DePIN GPU compute** and
+**machine-payable AI inference** for agents. Today it is a reference implementation, not a running network:
+**payments are simulated by default**, federated rounds are simulated in-process, and there is no on-chain program.
 
-It targets the overlap of two 2026 trends: **DePIN GPU compute** (idle hardware looking for paid work) and **machine-payable, eventually verifiable AI inference**. See [Why this matters in 2026](#why-this-matters-in-2026) and the [ROADMAP](ROADMAP.md).
+<p align="center"><img src=".github/assets/terminal.svg" alt="Terminal session: the offline CI test suite passing, then the real gateway started in development mode and queried with curl" width="860"></p>
 
 ## Status
 
+> **Experimental (v0.1.x).** APIs and schemas may change between releases. Issues and PRs welcome.
+
 | Area | State today |
 |---|---|
-| Gateway + OpenAI-compatible `/v1/chat/completions`, `/v1/completions` | Works; routes to registered nodes |
-| Inference nodes: Transformers, llama.cpp; proxy to OpenAI / Anthropic | Works (llama.cpp optional install) |
-| Node registry, health checks, reputation scoring | Works, in-memory |
+| Gateway + OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/v1/models` | The gateway validates JSON node replies. An offline gateway-plus-node test is [#20](https://github.com/cryptuon/solanalm/issues/20) |
+| Inference nodes: Transformers, llama.cpp; proxy to OpenAI / Anthropic | Implemented (llama.cpp optional install) |
+| Node registry, health checks, reputation scoring | Works, in-memory; registration is unauthenticated ([#23](https://github.com/cryptuon/solanalm/issues/23)) |
 | SOL payments | **Simulated** by default. The real-transfer path needs an update for current solana-py ([#3](https://github.com/cryptuon/solanalm/issues/3)) and payer authentication ([#4](https://github.com/cryptuon/solanalm/issues/4)) |
+| x402 payments at the gateway | **Planned** ([#48](https://github.com/cryptuon/solanalm/issues/48)) |
 | On-chain program (escrow, audit trail) | **Planned**; nothing is deployed |
 | Federated learning | Aggregation algorithms (FedAvg, FedProx, FedAdam, SCAFFOLD) run in-process; the coordinator **simulates** node updates ([#8](https://github.com/cryptuon/solanalm/issues/8)) |
 | Private inference (onion routing, payment mixing) | **Experimental stub** ([#5](https://github.com/cryptuon/solanalm/issues/5), [RFC](https://github.com/cryptuon/solanalm/discussions/2)) |
@@ -31,170 +53,164 @@ It targets the overlap of two 2026 trends: **DePIN GPU compute** (idle hardware 
 
 **Token:** none exists, and this repo contains no token code. Whether SolanaLM ever has a token is for the community to decide by consensus; any token would be earned, never sold.
 
-- **Docs:** <https://docs.cryptuon.com/solanalm/>
-- **Marketing:** <https://solanalm.cryptuon.com/>
-- **Roadmap:** [ROADMAP.md](ROADMAP.md)
-- **Repo:** <https://github.com/cryptuon/solanalm>
+## How it works
 
-## Quick Start
+Solid boxes exist in the repo; dashed boxes are simulated or planned.
+
+```mermaid
+flowchart LR
+    CL["Client: OpenAI SDK or client/python"] --> GW["Gateway (core/gateway/server.py, openai_compat.py)"]
+    GW --> REG["Node registry (core/registry/node_registry.py)"]
+    REG --> INF["Inference nodes (core/nodes/inference): Transformers, llama.cpp, Ollama"]
+    REG --> PRX["Proxy nodes (core/nodes/proxy): OpenAI, Anthropic"]
+    REG --> TRN["Training nodes (core/nodes/training)"]
+    GW --> PAY["SOL payments (core/payments/solana_client.py), simulated by default"]
+    PAY -.-> SOL["Real SOL transfers (needs #3 and #4)"]
+    GW -.-> X402["x402 payments (planned, #48)"]
+    PAY -.-> PROG["On-chain escrow and audit trail (planned)"]
+    TRN --> FL["Federated learning (core/training): aggregation real, node updates simulated"]
+```
+
+For `/inference`, supply a Solana address in `wallet_address`. For `/v1/chat/completions` and `/v1/completions`,
+pass it as the bearer token. All three routes select a node, charge once before forwarding the request, and record
+node success or failure. Payments are simulated by default. If no node is available, the gateway returns HTTP 503
+without charging. If the node fails after charging, the gateway returns HTTP 502.
+
+## Features
+
+| Feature | Status | Link |
+|---|---|---|
+| OpenAI-compatible gateway (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) | ✅ works (gateway side) | [`core/gateway/`](core/gateway/) |
+| End-to-end request through a real node | 🚧 in progress | [#17](https://github.com/cryptuon/solanalm/issues/17) |
+| Inference backends: Transformers, llama.cpp, Ollama; OpenAI and Anthropic proxies | ✅ implemented | [`core/nodes/`](core/nodes/) |
+| Node registry with health checks and score-based selection | ✅ works (in-memory) | [`node_registry.py`](core/registry/node_registry.py) |
+| Simulated per-request SOL payments | ✅ works | [`solana_client.py`](core/payments/solana_client.py) |
+| Treasury key storage (env, file, encrypted file, memory) | ✅ works | [`key_storage.py`](core/payments/key_storage.py) |
+| Federated aggregation: FedAvg, FedProx, FedAdam, SCAFFOLD | ✅ works in-process | [`core/training/`](core/training/) |
+| Federated rounds with real node updates | 🚧 in progress | [#8](https://github.com/cryptuon/solanalm/issues/8) |
+| Real-SOL payments with payer authentication | 🚧 in progress | [#3](https://github.com/cryptuon/solanalm/issues/3), [#4](https://github.com/cryptuon/solanalm/issues/4) |
+| Streaming, tools and accurate usage (OpenAI parity) | 📋 planned | [#32](https://github.com/cryptuon/solanalm/issues/32) |
+| x402 payments at the gateway | 📋 planned | [#48](https://github.com/cryptuon/solanalm/issues/48) |
+| Signed inference attestations | 📋 planned | [#34](https://github.com/cryptuon/solanalm/issues/34) |
+| Gateway as an MCP server for agents | 📋 planned | [#31](https://github.com/cryptuon/solanalm/issues/31) |
+
+## Quick start
+
+Prerequisites: **Python 3.12**. Poetry (`poetry install`) is the documented dev setup but cannot install the root
+package yet ([#7](https://github.com/cryptuon/solanalm/issues/7)), so these steps use pip, exactly as
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) does. Tests need no network, real Solana RPC, model downloads or
+GPU.
 
 ```bash
-# Clone and setup
 git clone https://github.com/cryptuon/solanalm.git
-cd solanalm && poetry install && poetry shell
+cd solanalm
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU wheel, as in CI
+pip install -r requirements-ci.txt                                   # pyproject deps minus llama-cpp-python
 
-# Start development environment
-python scripts/quick_start.py
+# Lint and test (what CI runs)
+flake8 . --exclude .venv,frontend,documentation --count --select=E9,F63,F7,F82 --show-source --statistics
+python -m pytest -q
+```
 
-# Test the system
-python scripts/test_end_to_end.py
+Start the gateway (development mode, payments simulated) and query it:
+
+```bash
+uvicorn core.gateway.server:app --port 8001      # or: python -m core.gateway.server
+curl -s localhost:8001/v1/health
+curl -s localhost:8001/v1/models
+```
+
+`scripts/run_gateway.py` and `scripts/quick_start.py` start a **minimal mock gateway** with canned responses, not
+`core/gateway/server.py`; use the commands above for the real one. There is no `.env.example` yet
+([#11](https://github.com/cryptuon/solanalm/issues/11)); see the [environment variables](#environment-variables) below.
+
+## Project layout
+
+```text
+core/
+  gateway/        FastAPI gateway (server.py) and OpenAI-compatible routes (openai_compat.py)
+  registry/       node registry, health checks, node scoring
+  nodes/          inference/, proxy/, training/, api/ (node REST + WebSocket), onion_handler.py (experimental)
+  payments/       simulated and real SOL payments, wallet manager, treasury key storage
+  training/       federated learning: aggregation, FedProx/FedAdam/SCAFFOLD, round coordinator
+  privacy/        onion routing and payment obfuscation prototypes (experimental)
+  config/, models/, security/, database/, cache/, monitoring/, tui/
+client/python/    Python SDK (not yet importable as solanalm_client after install, #7)
+tests/            pytest suite (offline)
+scripts/          manual scripts; run_gateway.py is a minimal mock gateway
+examples/         usage examples
+frontend/         Vue node dashboard
+docker/, deployment/  Compose files and the Kubernetes manifest generator
+whitepaper/       SolanaLM whitepaper (LaTeX and PDF)
+docs/             internal design notes; documentation/ is the MkDocs site
 ```
 
 ## Why this matters in 2026
 
-The relevant question is no longer "can inference be decentralized" — it's "who pays for
-it, and can they trust the result." SolanaLM is built around two converging trends:
+The question is no longer "can inference be decentralized" but "who pays for it, and can they trust the result":
 
-- **The agent economy needs machine-payable inference.** Autonomous agents make more
-  inference calls than humans, at thinner margins, and increasingly hold their own
-  wallets. Monthly invoices and seat licenses don't fit; **per-request micropayments**
-  do. Solana's sub-second block times and sub-cent base fees make settling payment per call
-  economically real instead of a rounding error swallowed by gas. The intended flow: point
-  an OpenAI SDK at the gateway and an agent pays as it goes (today the wallet is passed as
-  the API key and payment is simulated; how callers should really pay is open in
-  [this RFC](https://github.com/cryptuon/solanalm/discussions/1)).
+- **The agent economy needs machine-payable inference.** Autonomous agents make more inference calls than humans, at
+  thinner margins, and increasingly hold their own wallets. Monthly invoices and seat licenses don't fit;
+  **per-request micropayments** do, and Solana's low fees make settling per call plausible. Today the wallet is passed
+  as the API key and payment is simulated; how callers should really pay is open in
+  [this RFC](https://github.com/cryptuon/solanalm/discussions/1).
+- **DePIN GPU compute needs a serving layer, not just a marketplace.** SolanaLM nodes are containers that phone home to
+  a registry, so they could run on DePIN networks (io.net, Akash, Render, Nosana) or marketplace/spot GPUs (Vast.ai,
+  RunPod).
+- **Payable first, verifiable next.** Settlement and an on-chain audit trail are the first milestone (not built yet).
+  The [roadmap](ROADMAP.md) then moves toward **verifiable inference**: signed attestation of which model produced a
+  result, sampled re-execution, and, as research matures, cryptographic proofs.
 
-- **DePIN GPU compute needs a serving layer, not just a marketplace.** Idle GPUs are
-  abundant; a working, monetized, OpenAI-compatible serving stack on top of them is not.
-  SolanaLM nodes are containers that phone home to a registry, so they drop straight onto
-  the cheapest inference-capable hardware — DePIN networks (io.net, Akash, Render,
-  Nosana) or marketplace/spot GPUs (Vast.ai, RunPod) — and turn idle cycles into SOL.
+The work needed to make this a network strangers pay to use is tracked in the
+**[production-viability checklist](ROADMAP.md#production-viability-checklist)**, alongside the
+**[cheapest path to production](ROADMAP.md#cheapest-path-to-production)**.
 
-- **Payable first, verifiable next.** Settlement and an on-chain audit trail are the
-  first milestone (not built yet). The [roadmap](ROADMAP.md) then moves from "trust the
-  operator" toward **verifiable inference**: signed attestation of which model produced
-  a result, sampled re-execution, and (as research matures) cryptographic proofs, so a
-  paying agent can check what it bought.
+## Reference
 
-Honest framing: SolanaLM is early software (v0.1.x). It's a reference implementation
-of this direction; the settlement, metering, reputation, and
-verification work needed to make it a network strangers pay to use is tracked in the
-**[production-viability checklist](ROADMAP.md#production-viability-checklist)**, alongside
-the **[cheapest path to production](ROADMAP.md#cheapest-path-to-production)**.
+### Key features
 
-## Key Features
+- **Multi-backend inference**: PyTorch / Transformers and llama.cpp locally; OpenAI and Anthropic via proxy nodes;
+  Ollama via the enhanced node backend (Cohere is configured but not implemented). Score-based node selection.
+- **Federated learning**: FedAvg, FedProx, FedAdam, SCAFFOLD; Gaussian noise on aggregated weights (no formal
+  differential-privacy accounting yet); handles non-IID data; outlier updates excluded before aggregation. Rounds are
+  coordinated in-process with simulated node updates ([#8](https://github.com/cryptuon/solanalm/issues/8)).
+- **Security**: JWT, API keys and Solana wallet signatures; configurable rate limits; input sanitization; audit logging.
+- **Node dashboard**: the node API serves a Vue dashboard and a Textual TUI (`core/nodes/api/`, `frontend/`, `core/tui/`).
+- **Deployment**: Docker Compose (coordinator, inference nodes, PostgreSQL, Redis, a local Solana test validator) and Kubernetes manifests generated by
+  `deployment/orchestrator.py` (no Helm chart yet).
 
-### Multi-Backend AI Inference
-- **Local Models**: PyTorch / Transformers, llama.cpp integration
-- **API Proxies**: OpenAI and Anthropic via proxy nodes; Ollama via the enhanced node backend (Cohere is configured but not implemented)
-- **Unified Interface**: Single API for all backends
-- **Routing**: Node discovery and score-based node selection
+### Manual setup
 
-### Federated Learning
-- **Algorithms**: FedAvg, FedProx, FedAdam, SCAFFOLD
-- **Noise-added aggregation**: Gaussian noise on aggregated weights (no formal differential-privacy accounting yet)
-- **Non-IID Data**: Handles heterogeneous data distributions
-- **Byzantine filtering**: Outlier updates excluded before aggregation
-- **Status**: rounds are coordinated in-process with simulated node updates ([#8](https://github.com/cryptuon/solanalm/issues/8))
-
-### Security
-- **Auth**: JWT, API keys, Solana wallet signatures
-- **Rate Limiting**: Configurable per-user and per-endpoint limits
-- **Input Sanitization**: XSS and injection attack prevention
-- **Audit Logging**: Comprehensive security event tracking
-
-### Real-Time Monitoring
-- **Live Dashboard**: WebSocket-based admin interface
-- **Prometheus Metrics**: Industry-standard monitoring integration
-- **Health Checks**: Automated system health monitoring
-- **Performance Analytics**: Request tracing and performance insights
-
-### Deployment
-- **Docker Compose**: Gateway, nodes, PostgreSQL and Redis
-- **Kubernetes**: Manifests generated by `deployment/orchestrator.py` (no Helm chart yet)
-
-## System Architecture
-
-```
-┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
-│   Client SDKs   │    │   Gateway API    │    │  Admin Dashboard│
-│  Python/OpenAI  │◄──►│  Load Balancer   │◄──►│  Real-time UI   │
-└─────────────────┘    └──────────────────┘    └─────────────────┘
-                                │
-                        ┌───────┴───────┐
-                        │  Node Registry │
-                        └───────┬───────┘
-                                │
-        ┌───────────────────────┼───────────────────────┐
-        │                       │                       │
-┌───────▼────────┐    ┌─────────▼────────┐    ┌────────▼────────┐
-│ Inference Nodes │    │ Training Nodes   │    │  Proxy Nodes    │
-│ • PyTorch       │    │ • Federated FL   │    │ • OpenAI API    │
-│ • llama.cpp     │    │ • Privacy FL     │    │ • Anthropic     │
-│ • Transformers  │    │ • Model Training │    │ • Cohere        │
-└─────────────────┘    └──────────────────┘    └─────────────────┘
-```
-
-## Installation & Setup
-
-### Prerequisites
-- **Python**: 3.12+ with Poetry for dependency management
-- **Hardware**: 8 GB RAM minimum (16 GB+ recommended)
-- **GPU**: Optional but recommended for local inference
-- **Solana**: Wallet for testnet / mainnet integration
-
-### Development Setup
 ```bash
-# 1. Install dependencies
-poetry install && poetry shell
 python scripts/verify_setup.py
 
-# 2. Configure environment
-cp .env.example .env
-# Edit .env with your settings
-
-# 3. Start components
-python scripts/run_gateway.py                    # Terminal 1
-python scripts/run_node.py --type inference      # Terminal 2
-python scripts/run_node.py --type training       # Terminal 3
-
-# 4. Access services
-# Gateway API:     http://localhost:8001
-# Admin Dashboard: http://localhost:8080
-# Node Health:     http://localhost:8100/health
+# Gateway (real) and nodes, each in its own terminal
+uvicorn core.gateway.server:app --port 8001
+python scripts/run_node.py --type inference      # reads NODE_ID, WALLET_ADDRESS, NODE_PORT (default 8100)
+python scripts/run_node.py --type training
 ```
 
-### Docker Deployment
+### Docker and Kubernetes
+
 ```bash
-# Start full stack
-docker-compose up -d
+# Compose (docker/docker-compose.yml; its coordinator service runs the minimal mock scripts/run_gateway.py)
+docker-compose -f docker/docker-compose.yml up -d
+docker-compose -f docker/docker-compose.yml up -d --scale inference-node=3
+docker-compose -f docker/docker-compose.yml logs -f coordinator
 
-# Scale nodes
-docker-compose up -d --scale inference-node=3
-
-# View logs
-docker-compose logs -f gateway
-```
-
-### Kubernetes Deployment
-```bash
-# Generate manifests
-python deployment/orchestrator.py --target kubernetes --replicas 3
-
-# Deploy to cluster
-kubectl apply -f k8s-manifests/
-
-# Monitor deployment
+# Kubernetes: generate Dockerfiles, Compose, manifests (deployment/k8s/) and monitoring config
+python deployment/orchestrator.py generate
+kubectl apply -f deployment/k8s/
 kubectl get pods -n solanalm
 ```
 
-## Usage Examples
-
 ### Python SDK
 
-> The SDK lives in `client/python/` and is not yet importable as `solanalm_client`
-> after install; see [#7](https://github.com/cryptuon/solanalm/issues/7). Run examples
-> from the repo root with `client/python` on `PYTHONPATH` for now.
+The SDK lives in `client/python/` and is not yet importable as `solanalm_client` after install
+([#7](https://github.com/cryptuon/solanalm/issues/7)). Run examples from the repo root with `client/python` on
+`PYTHONPATH` for now. The SDK's `join_training_round` posts to `/training/join`, which the gateway does not serve
+yet.
 
 ```python
 import asyncio
@@ -211,31 +227,28 @@ async def main():
         print(f"Response: {response.response}")
         print(f"Cost: {response.cost_sol} SOL")
 
-        # Private inference with onion routing
+        # Private inference with onion routing (experimental stub, #5)
         private_response = await client.private_inference(
             model="microsoft/DialoGPT-small",
             prompt="Sensitive business query",
             wallet_address="your-wallet-address",
-            circuit_length=3,  # 3-hop privacy circuit
+            privacy_level="standard",
         )
 
-        # Join federated learning
-        await client.join_training_round(
-            model_name="custom-model",
-            training_data=your_data,
-            wallet_address="your-wallet-address",
-        )
 
 asyncio.run(main())
 ```
 
-### OpenAI API Compatibility
-```python
-from solanalm_client import OpenAICompatibleClient
+### OpenAI API compatibility
 
-client = OpenAICompatibleClient(
+Point the official OpenAI SDK at the gateway; the wallet address goes in the API key:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
     base_url="http://localhost:8001/v1",
-    api_key="your-solana-wallet-address",  # Use wallet as API key
+    api_key="your-solana-wallet-address",
 )
 
 response = client.chat.completions.create(
@@ -243,39 +256,38 @@ response = client.chat.completions.create(
     messages=[{"role": "user", "content": "Hello!"}],
     temperature=0.7,
 )
-
 print(response.choices[0].message.content)
 ```
 
-### Advanced Federated Learning
+`client/python/openai_compat.py` also has a small `SolanaLMOpenAI` wrapper.
+
+### Advanced federated learning
+
 ```python
 from core.training.advanced_algorithms import (
     AdvancedFederatedLearningManager, FLAlgorithm,
 )
 
-# Initialize FL manager with SCAFFOLD algorithm
 fl_manager = AdvancedFederatedLearningManager(FLAlgorithm.SCAFFOLD)
 
-# Configure heterogeneous clients
 client_configs = {
     "client-1": {"local_epochs": 3, "learning_rate": 0.01, "data_size": 1000},
     "client-2": {"local_epochs": 2, "learning_rate": 0.005, "data_size": 500},
 }
 
-# Run federated learning round
 result = fl_manager.run_federated_round(
     participating_clients=["client-1", "client-2", "client-3"],
     client_configs=client_configs,
 )
-
 print(f"Round completed: Loss={result.global_loss:.4f}")
 ```
 
-## Configuration
+### Environment variables
 
-### Environment Variables
+Read by `core/config/settings.py`:
+
 ```bash
-# Network Configuration
+# Network
 SOLANA_NETWORK=devnet|testnet|mainnet-beta
 SOLANA_RPC_URL=https://api.devnet.solana.com
 GATEWAY_HOST=localhost
@@ -286,17 +298,25 @@ JWT_SECRET=your-secret-key
 API_KEY_SECRET=your-api-secret
 RATE_LIMIT_PER_MINUTE=100
 
-# Database (Production)
+# Database (production)
 DATABASE_URL=postgresql://user:pass@host:5432/solanalm
 REDIS_URL=redis://localhost:6379
 
-# External APIs (Optional)
+# External APIs (optional)
 OPENAI_API_KEY=your-openai-key
 ANTHROPIC_API_KEY=your-anthropic-key
 COHERE_API_KEY=your-cohere-key
+
+# Node endpoint advertised to the gateway (optional)
+PUBLIC_URL=https://node.example.com   # full URL, used verbatim
+ADVERTISE_HOST=node.internal          # host only; defaults to 127.0.0.1 for 0.0.0.0 binds
 ```
 
-### Node Configuration
+The gateway checks `<endpoint_url>/health` before registering a node, so a node
+advertises a reachable address instead of its `0.0.0.0` bind address.
+
+### Node configuration
+
 ```python
 from core.nodes.inference.enhanced_node import EnhancedInferenceNode, ModelBackend
 
@@ -310,115 +330,53 @@ node = EnhancedInferenceNode(
 )
 ```
 
-## Monitoring & Observability
+### Health and monitoring
 
-### Metrics Dashboard
-Access the real-time dashboard at `http://localhost:8080`:
-- **Network Overview**: Active nodes, request throughput, success rates
-- **Federated Learning**: Training progress, convergence metrics
-- **Node Performance**: Resource utilization, response times
-- **Financial**: SOL earnings, transaction costs
-
-### Prometheus Integration
 ```bash
-# Scrape metrics
-curl http://localhost:8001/metrics/prometheus
-
-# Example metrics
-solanalm_requests_total{node_type="inference"} 1500
-solanalm_response_time_seconds{quantile="0.95"} 0.234
-solanalm_training_rounds_total 25
+curl http://localhost:8001/health            # gateway
+curl http://localhost:8001/v1/health         # OpenAI-compatible API
+curl http://localhost:8100/health            # node
+curl http://localhost:8001/training/status   # federated training
 ```
 
-### Health Checks
-```bash
-# System health
-curl http://localhost:8001/health
+`core/monitoring/metrics_collector.py` can export metrics in Prometheus format; the gateway does not expose a metrics
+route yet. OpenTelemetry traces are planned ([#38](https://github.com/cryptuon/solanalm/issues/38)).
 
-# Node health
-curl http://localhost:8100/health
-
-# Training status
-curl http://localhost:8001/training/status
-```
-
-## Testing
+### Testing
 
 ```bash
-# What CI runs (see AGENTS.md); tests need no network or real Solana RPC
-pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements-ci.txt
-python -m pytest -q
-
-# Specific areas
-python -m pytest tests/test_federation.py -v        # Federated learning
-python -m pytest tests/test_integration.py -v       # Registry, payments (simulated), config
-python -m pytest tests/test_openai_compat.py -v     # OpenAI-compatible API
-python -m pytest tests/test_key_storage.py -v       # Treasury key storage
+python -m pytest -q                                   # what CI runs
+python -m pytest tests/test_federation.py -v          # federated learning
+python -m pytest tests/test_integration.py -v         # registry, payments (simulated), config
+python -m pytest tests/test_openai_compat.py -v       # OpenAI-compatible API
+python -m pytest tests/test_key_storage.py -v         # treasury key storage
+python -m pytest -q -rxX                              # show xfail reasons
 
 # End-to-end (manual; needs a running gateway)
 python scripts/test_end_to_end.py
 ```
 
-## Deployment Options
+### Economic model (design)
 
-### Local Development
-- **Quick Start**: Single command deployment with `python scripts/quick_start.py`
-- **Manual Setup**: Individual component control for development
-- **Simulated Payments**: No real SOL required for testing
-
-### Docker Compose
-- **Full Stack**: All components with dependencies (PostgreSQL, Redis)
-- **Scalable**: Easy horizontal scaling of inference / training nodes
-- **Persistent Storage**: Model caching and database persistence
-
-### Kubernetes
-- **Manifests**: Generated by `deployment/orchestrator.py --target kubernetes`
-- **Helm chart**: Not yet available
-
-## Economic Model
-
-Designed for the agent economy: pay per request, settle on-chain, meter in aggregate.
-Callers (increasingly autonomous agents with their own wallets) fund a session and pay
-as work completes; operators earn SOL on every served request. For how per-request
-settlement is kept cheap and how the metering hardens toward production, see the
+Designed for the agent economy: pay per request, settle on-chain, meter in aggregate. Callers (increasingly
+autonomous agents with their own wallets) fund a session and pay as work completes; operators would earn SOL for
+inference requests and for participating in federated rounds. Each node declares per-request and per-token prices
+(static per-node configuration today); reputation-weighted and demand-based pricing are planned. Pricing is currently
+defined in several places that disagree ([#25](https://github.com/cryptuon/solanalm/issues/25)). See the
 [cheapest path to production](ROADMAP.md#cheapest-path-to-production) and the
 [payment settlement and metering](ROADMAP.md#payment-settlement-and-metering) checklist.
 
-### Dual Revenue Streams
-1. **Inference Revenue**: Earn SOL for processing inference requests
-2. **Training Revenue**: Earn SOL for participating in FL rounds
+### Privacy (experimental; do not rely on it)
 
-### Pricing (design; static per-node configuration today)
-- **Per-node pricing**: Each node declares per-request and per-token prices
-- **Planned**: Reputation-weighted and demand-based pricing, quality bonuses
-
-### Cost Structure
-```python
-# Example pricing (configurable)
-INFERENCE_COST_PER_TOKEN = 0.000001  # SOL
-TRAINING_COST_PER_SAMPLE = 0.00001   # SOL
-NETWORK_FEE_PERCENTAGE = 0.05        # 5% network fee
-```
-
-## Privacy & Security
-
-### Privacy Features (experimental; do not rely on them)
-- **Onion Routing**: Multi-hop encrypted circuit prototype; the exit node currently returns a canned response ([#5](https://github.com/cryptuon/solanalm/issues/5))
+- **Onion routing**: multi-hop encrypted circuit prototype; the exit node currently returns a canned response ([#5](https://github.com/cryptuon/solanalm/issues/5))
 - **FL noise**: Gaussian noise on aggregated weights, without formal privacy accounting
-- **Payment obfuscation**: In-memory prototype only; nothing is mixed on-chain
+- **Payment obfuscation**: in-memory prototype only; nothing is mixed on-chain
 - Whether to keep this layer is open: [RFC](https://github.com/cryptuon/solanalm/discussions/2)
 
-### Security Measures
-- **Input Sanitization**: XSS and injection prevention
-- **Rate Limiting**: DDoS and abuse protection
-- **Authentication**: Multi-factor auth options
-- **Audit Logging**: Security event logging
+### Documentation
 
-## Documentation
-
-The canonical documentation lives at <https://docs.cryptuon.com/solanalm/>
-(sources under [`documentation/docs/`](documentation/docs/)). Highlights:
+The canonical documentation lives at <https://docs.cryptuon.com/solanalm/> (sources under
+[`documentation/docs/`](documentation/docs/)):
 
 - [Getting Started](https://docs.cryptuon.com/solanalm/getting-started/installation/)
 - [Python SDK](https://docs.cryptuon.com/solanalm/guides/python-sdk/)
@@ -429,38 +387,35 @@ The canonical documentation lives at <https://docs.cryptuon.com/solanalm/>
 - [Architecture Overview](https://docs.cryptuon.com/solanalm/architecture/overview/)
 - [Deployment](https://docs.cryptuon.com/solanalm/deployment/docker/)
 
-Direction and milestones: [ROADMAP.md](ROADMAP.md) — vision, the
-[cheapest path to production](ROADMAP.md#cheapest-path-to-production), and the
-production-viability checklist (verification, settlement, reputation, availability, API
-stability).
+Direction and milestones: [ROADMAP.md](ROADMAP.md).
 
-Marketing site: <https://solanalm.cryptuon.com/>
+### Acknowledgments
+
+Solana Foundation (blockchain infrastructure), Hugging Face (model hosting and Transformers), PyTorch (federated
+learning primitives), FastAPI (API framework).
+
+## Research
+
+The SolanaLM design is written up in the whitepaper in [`whitepaper/`](whitepaper/)
+([PDF](whitepaper/solanalm-whitepaper.pdf), LaTeX source alongside).
 
 ## Contributing
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and
-[AGENTS.md](AGENTS.md); open work is on the
-[roadmap board](https://github.com/orgs/cryptuon/projects/1), and issues labelled
-`good first issue` or `agent-ready` are scoped with file pointers. The basic workflow:
+SolanaLM is plain Python with an offline test suite, so it is easy to get started.
 
-```bash
-# Setup
-git clone https://github.com/cryptuon/solanalm.git
-cd solanalm && poetry install && poetry shell
+- Start with an issue labelled [`good first issue`](https://github.com/cryptuon/solanalm/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+  or [`agent-ready`](https://github.com/cryptuon/solanalm/issues?q=is%3Aissue+is%3Aopen+label%3Aagent-ready)
+  (each names the files involved and has "Done when" criteria).
+- See everything that is planned on the [roadmap board](https://github.com/orgs/cryptuon/projects/1).
+- Design questions (settlement model, privacy layer) are open as RFCs in
+  [Discussions](https://github.com/cryptuon/solanalm/discussions); read them before large changes in those areas.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for the PR flow and [AGENTS.md](AGENTS.md) for commands, layout and
+  conventions (for coding agents and humans alike). Please open an [issue](https://github.com/cryptuon/solanalm/issues)
+  to discuss larger changes before sending a pull request.
+- Looking for a longer-term role? See the [Cryptuon talent hub](https://github.com/cryptuon/talent).
 
-# Feature branch
-git checkout -b feature/amazing-feature
-
-# Lint + test (what CI runs)
-flake8 . --exclude .venv,frontend,documentation --select=E9,F63,F7,F82
-python -m pytest -q
-
-# PR
-git push origin feature/amazing-feature
-```
-
-Please open an [issue](https://github.com/cryptuon/solanalm/issues) to discuss
-larger changes before sending a pull request.
+Cryptuon Research is community-driven, with no company behind it; mainnet launches and tokens happen only by community
+consensus (see the [charter](https://github.com/cryptuon/.github/blob/main/CHARTER.md)).
 
 ## Contributors
 
@@ -473,26 +428,13 @@ See the [org-wide contributors wall](https://github.com/cryptuon/.github/blob/ma
 
 ## License
 
-Licensed under the MIT License — see [LICENSE](LICENSE) for details.
-
-## Acknowledgments
-
-- **Solana Foundation** — blockchain infrastructure
-- **Hugging Face** — model hosting and Transformers
-- **PyTorch** — federated learning primitives
-- **FastAPI** — API framework
-
-## Support
-
-- **Documentation**: <https://docs.cryptuon.com/solanalm/>
-- **Issues**: <https://github.com/cryptuon/solanalm/issues>
-- **Discussions**: <https://github.com/cryptuon/solanalm/discussions>
+Licensed under the MIT License; see [LICENSE](LICENSE) for details.
 
 ---
 
 ## Part of Cryptuon Research
 
-`solanalm` is one of [20 open-source blockchain-infrastructure projects](https://www.cryptuon.com/projects) from **[Cryptuon Research](https://www.cryptuon.com)** — blockchain theory, shipped as protocols.
+`solanalm` is one of [20 open-source blockchain-infrastructure projects](https://www.cryptuon.com/projects) from **[Cryptuon Research](https://www.cryptuon.com)**: blockchain theory, shipped as protocols.
 
 **Related projects:** [Mentat](https://mentat.cryptuon.com/) · [DFPN](https://dfpn.cryptuon.com/) · [SolanaVault](https://solanavault.cryptuon.com/)
 

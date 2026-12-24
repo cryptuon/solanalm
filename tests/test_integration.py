@@ -6,6 +6,7 @@ import pytest
 import asyncio
 import aiohttp
 import time
+import struct
 from unittest.mock import patch, AsyncMock
 
 from core.nodes.inference.node import InferenceNode
@@ -178,6 +179,52 @@ class TestPaymentIntegration:
             await client.close()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("expire_first", [False, True])
+    async def test_real_payment(self, offline_rpc, expire_first):
+        from solders.keypair import Keypair
+        from solders.system_program import ID
+        from core.payments.solana_client import SolanaPaymentClient
+
+        client = SolanaPaymentClient(simulate_payments=False)
+        await client.initialize()
+        try:
+            client.wallet_manager.client.balance = 1_000_000_000
+            client.client.expire_first = expire_first
+            client.tx_timeout_seconds = 1
+            treasury = client.wallet_manager.treasury_pubkey
+            recipient = Keypair().pubkey()
+            result = await client.process_payment(
+                str(Keypair().pubkey()), str(recipient), 0.001
+            )
+
+            transactions = client.client.transactions
+            assert len(transactions) == (2 if expire_first else 1)
+            if expire_first:
+                assert (
+                    transactions[0].message.recent_blockhash
+                    != transactions[1].message.recent_blockhash
+                )
+            for tx in transactions:
+                tx.verify()
+                message = tx.message
+                assert message.header.num_required_signatures == 1
+                assert message.account_keys[0] == treasury
+                (ix,) = message.instructions
+                assert message.account_keys[ix.program_id_index] == ID
+                assert [message.account_keys[i] for i in ix.accounts] == [
+                    treasury,
+                    recipient,
+                ]
+                # SystemInstruction::Transfer (u32) followed by lamports (u64).
+                assert ix.data == struct.pack("<IQ", 2, 1_000_000)
+
+            assert result.transaction_signature == str(transactions[-1].signatures[0])
+            assert result.status == "confirmed"
+            assert result.block_height == 42
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
     async def test_training_reward_distribution(self, offline_rpc):
         """Test training reward distribution"""
 
@@ -242,9 +289,16 @@ class TestErrorHandling:
                 supported_models=["test"]
             )
 
-            # Registration should fail due to invalid endpoint
-            with pytest.raises(ValueError):
+            # Mock the HTTP client so no socket is opened and no hostname
+            # is resolved; registration must still fail on the connection error.
+            with patch(
+                "core.registry.node_registry.aiohttp.ClientSession",
+                side_effect=aiohttp.ClientConnectionError("connection refused"),
+            ), pytest.raises(ValueError, match="invalid-endpoint:9999"):
                 await registry.register_node(capabilities)
+
+            assert registry.nodes == {}
+            assert registry.node_metrics == {}
 
         finally:
             await registry.close()

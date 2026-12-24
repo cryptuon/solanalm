@@ -11,7 +11,8 @@ import logging
 import time
 import os
 import tempfile
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 import torch
 import torch.nn as nn
@@ -66,15 +67,11 @@ class TrainingNode:
         self.training_data: List[str] = []
         self.optimizer: Optional[torch.optim.Optimizer] = None
 
-        # FastAPI app
-        self.app = FastAPI(title=f"SolanaLM Training Node {node_id}")
-        self._setup_routes()
-
         # Status
         self.is_ready = False
         self.is_paused = False
         self.gateway_connected = False
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc)
         self.node_type = NodeType.TRAINING
         self.training_history: List[Dict[str, Any]] = []
 
@@ -88,6 +85,21 @@ class TrainingNode:
 
         # Initialize Node API Router for dashboard
         self.node_api = NodeAPIRouter(self)
+
+        # FastAPI app; its lifespan drives the router's background tasks.
+        @asynccontextmanager
+        async def lifespan(app: FastAPI):
+            await self.node_api.start()
+            try:
+                yield
+            finally:
+                await self.node_api.stop()
+
+        self.app = FastAPI(
+            title=f"SolanaLM Training Node {node_id}",
+            lifespan=lifespan,
+        )
+        self._setup_routes()
         self.node_api.mount_to_app(self.app)
 
     def _setup_routes(self):
@@ -240,7 +252,7 @@ class TrainingNode:
             # Record training history
             self.training_history.append({
                 "round_id": self.current_round.round_id,
-                "completed_at": datetime.utcnow().isoformat(),
+                "completed_at": datetime.now(timezone.utc).isoformat(),
                 "loss": training_results["final_loss"],
                 "samples": training_results["samples_processed"],
                 "duration": training_results["training_time"]
@@ -438,7 +450,7 @@ class TrainingNode:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.gateway_url}/nodes/register",
-                    json=capabilities.dict()
+                    json=capabilities.model_dump(mode="json")
                 ) as response:
                     if response.status == 200:
                         self.gateway_connected = True

@@ -8,7 +8,7 @@ import logging
 import traceback
 import time
 from typing import Dict, List, Optional, Any, Callable, Union
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
@@ -136,13 +136,13 @@ class ErrorHandler:
             # Update existing error
             existing_error = similar_errors[0]
             existing_error.occurrences += 1
-            existing_error.timestamp = datetime.utcnow()
+            existing_error.timestamp = datetime.now(timezone.utc)
             error_event = existing_error
         else:
             # Create new error event
             error_event = ErrorEvent(
                 error_id=error_id,
-                timestamp=datetime.utcnow(),
+                timestamp=datetime.now(timezone.utc),
                 category=category,
                 severity=severity,
                 component=component,
@@ -207,7 +207,7 @@ class ErrorHandler:
 
         # Check circuit breaker state
         if breaker.state == CircuitBreakerState.OPEN:
-            if datetime.utcnow() - breaker.last_failure_time > timedelta(seconds=breaker.recovery_timeout):
+            if datetime.now(timezone.utc) - breaker.last_failure_time > timedelta(seconds=breaker.recovery_timeout):
                 breaker.state = CircuitBreakerState.HALF_OPEN
                 logger.info(f"Circuit breaker {name} transitioning to half-open")
             else:
@@ -234,7 +234,7 @@ class ErrorHandler:
         except Exception as e:
             # Failure - update circuit breaker
             breaker.failure_count += 1
-            breaker.last_failure_time = datetime.utcnow()
+            breaker.last_failure_time = datetime.now(timezone.utc)
 
             if breaker.failure_count >= breaker.failure_threshold:
                 breaker.state = CircuitBreakerState.OPEN
@@ -369,7 +369,7 @@ class ErrorHandler:
     def get_error_summary(self) -> Dict[str, Any]:
         """Get comprehensive error summary"""
         recent_errors = [e for e in self.error_events.values()
-                        if datetime.utcnow() - e.timestamp < timedelta(hours=1)]
+                        if datetime.now(timezone.utc) - e.timestamp < timedelta(hours=1)]
 
         return {
             "total_errors": len(self.error_events),
@@ -420,7 +420,7 @@ class ErrorHandler:
                 # Check circuit breakers and attempt recovery
                 for breaker in self.circuit_breakers.values():
                     if breaker.state == CircuitBreakerState.OPEN:
-                        time_since_failure = datetime.utcnow() - (breaker.last_failure_time or datetime.utcnow())
+                        time_since_failure = datetime.now(timezone.utc) - (breaker.last_failure_time or datetime.now(timezone.utc))
                         if time_since_failure > timedelta(seconds=breaker.recovery_timeout):
                             breaker.state = CircuitBreakerState.HALF_OPEN
                             logger.info(f"Circuit breaker {breaker.name} ready for testing")

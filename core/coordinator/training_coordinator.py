@@ -7,7 +7,7 @@ Manages federated learning rounds, participant selection, and reward distributio
 import asyncio
 import logging
 from typing import Dict, List, Optional, Set
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 import json
 
@@ -98,7 +98,7 @@ class TrainingCoordinator:
             round_id=round_id,
             model=model,
             participating_nodes=[node.node_id for node in participants],
-            start_time=datetime.utcnow(),
+            start_time=datetime.now(timezone.utc),
             duration_minutes=self.round_duration_minutes,
             reward_per_node=self.reward_per_node,
             status="scheduled"
@@ -231,7 +231,7 @@ class TrainingCoordinator:
         received_updates = len(updates)
 
         time_expired = (
-            datetime.utcnow() - training_round.start_time
+            datetime.now(timezone.utc) - training_round.start_time
         ).total_seconds() > (training_round.duration_minutes * 60)
 
         if received_updates >= expected_updates or time_expired:
@@ -354,7 +354,7 @@ class TrainingCoordinator:
     async def _check_expired_rounds(self):
         """Check for and complete expired training rounds"""
 
-        current_time = datetime.utcnow()
+        current_time = datetime.now(timezone.utc)
         expired_rounds = []
 
         for round_id, training_round in self.active_rounds.items():

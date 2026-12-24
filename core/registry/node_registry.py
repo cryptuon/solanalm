@@ -7,7 +7,8 @@ Manages node registration, discovery, and load balancing for the SolanaLM networ
 import asyncio
 import logging
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 import aiohttp
 import json
 from pydantic import ValidationError
@@ -18,10 +19,13 @@ from core.models.schemas import (
     NodeStatus,
     NetworkStats,
     InferenceRequest,
-    InferenceResponse
+    InferenceResponse,
 )
 
 logger = logging.getLogger(__name__)
+
+# Bind addresses that cannot be dialed by another host.
+_WILDCARD_HOSTS = {"0.0.0.0", "::", "0:0:0:0:0:0:0:0"}
 
 
 class NodeRegistry:
@@ -30,7 +34,7 @@ class NodeRegistry:
     def __init__(self):
         self.nodes: Dict[str, NodeCapabilities] = {}
         self.node_metrics: Dict[str, Dict[str, Any]] = {}
-        self.last_health_check = datetime.utcnow()
+        self.last_health_check = datetime.now(timezone.utc)
         self._health_check_task: Optional[asyncio.Task] = None
 
     async def initialize(self):
@@ -55,7 +59,13 @@ class NodeRegistry:
 
         # Validate node endpoint
         if not await self._validate_node_endpoint(capabilities.endpoint_url):
-            raise ValueError(f"Node endpoint {capabilities.endpoint_url} is not accessible")
+            problem = self._endpoint_problem(capabilities.endpoint_url)
+            detail = f": {problem}" if problem else ""
+            raise ValueError(
+                f"Node endpoint {capabilities.endpoint_url} is not accessible"
+                f"{detail}. Set the node's PUBLIC_URL or ADVERTISE_HOST to an "
+                "address the gateway can reach."
+            )
 
         # Initialize metrics
         self.node_metrics[node_id] = {
@@ -167,7 +177,7 @@ class NodeRegistry:
 
         if latency is not None:
             metrics["total_response_time"] += latency
-            metrics["last_request_time"] = datetime.utcnow()
+            metrics["last_request_time"] = datetime.now(timezone.utc)
 
         # Update node reputation
         if node_id in self.nodes:
@@ -222,8 +232,22 @@ class NodeRegistry:
             network_uptime=1.0  # TODO: Calculate actual uptime
         )
 
+    @staticmethod
+    def _endpoint_problem(endpoint: str) -> Optional[str]:
+        """Return why an endpoint URL cannot be used, or None when it is valid."""
+        parsed = urlparse(endpoint)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "endpoint must be an http(s) URL with a host"
+        if parsed.hostname in _WILDCARD_HOSTS:
+            return f"endpoint advertises the unreachable wildcard address {parsed.hostname}"
+        return None
+
     async def _validate_node_endpoint(self, endpoint: str) -> bool:
         """Validate that a node endpoint is accessible"""
+        problem = self._endpoint_problem(endpoint)
+        if problem:
+            logger.warning(f"Node endpoint validation failed for {endpoint}: {problem}")
+            return False
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(f"{endpoint}/health", timeout=5) as response:
@@ -259,7 +283,7 @@ class NodeRegistry:
         # Wait for all health checks to complete
         await asyncio.gather(*tasks, return_exceptions=True)
 
-        self.last_health_check = datetime.utcnow()
+        self.last_health_check = datetime.now(timezone.utc)
 
     async def _check_node_health(self, node_id: str, node: NodeCapabilities):
         """Check health of a specific node"""
@@ -268,7 +292,7 @@ class NodeRegistry:
                 async with session.get(f"{node.endpoint_url}/health", timeout=10) as response:
                     if response.status == 200:
                         node.status = NodeStatus.ONLINE
-                        node.last_seen = datetime.utcnow()
+                        node.last_seen = datetime.now(timezone.utc)
                         self.node_metrics[node_id]["health_checks_passed"] += 1
                     else:
                         node.status = NodeStatus.OFFLINE
@@ -320,10 +344,12 @@ class NetworkNode:
                 async with session.post(
                     f"{self.capabilities.endpoint_url}/inference",
                     json=payload,
-                    timeout=60
+                    timeout=60,
                 ) as response:
                     if response.status != 200:
-                        raise NodeError(f"Upstream node returned HTTP {response.status}")
+                        raise NodeError(
+                            f"Upstream node returned HTTP {response.status}"
+                        )
                     try:
                         return InferenceResponse.model_validate(await response.json())
                     except (ValueError, aiohttp.ContentTypeError) as exc:

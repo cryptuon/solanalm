@@ -2,7 +2,7 @@
 Node control endpoints
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, TYPE_CHECKING
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -45,7 +45,7 @@ def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
                 "success": True,
                 "action": "pause",
                 "message": "Node paused successfully",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         raise HTTPException(status_code=400, detail="Node does not support pausing")
 
@@ -63,7 +63,7 @@ def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
                 "success": True,
                 "action": "resume",
                 "message": "Node resumed successfully",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         raise HTTPException(status_code=400, detail="Node does not support resuming")
 
@@ -77,7 +77,7 @@ def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
             "success": True,
             "action": "restart",
             "message": "Restart requested - node will restart shortly",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     @router.post("/update-pricing")
@@ -105,7 +105,7 @@ def get_control_endpoints(node: Any, event_emitter: 'EventEmitter'):
             "action": "update_pricing",
             "message": "Pricing updated successfully",
             "updated": updated,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     return router

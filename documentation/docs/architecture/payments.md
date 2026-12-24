@@ -324,7 +324,7 @@ def generate_receipt(transaction) -> PaymentReceipt:
         to_wallet=str(transaction.to_pubkey),
         amount_sol=transaction.lamports / 1e9,
         network_fee=transaction.fee / 1e9,
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=datetime.now(timezone.utc).isoformat(),
         block_number=transaction.slot,
         status="confirmed"
     )

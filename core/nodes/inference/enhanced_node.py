@@ -91,7 +91,12 @@ class EnhancedInferenceNode:
 
         # State management
         self.is_ready = False
-        self.device = "cuda" if torch.cuda.is_available() else "cpu" if HAS_TRANSFORMERS else "cpu"
+        self.device = "cuda" if HAS_TRANSFORMERS and torch.cuda.is_available() else "cpu"
+
+        # Only max_concurrent_requests generations may run at once; requests
+        # beyond that are rejected so the gateway can route them elsewhere.
+        self.max_concurrent_requests = 1
+        self._inference_slots = asyncio.Semaphore(self.max_concurrent_requests)
 
         # Statistics
         self.requests_served = 0
@@ -149,20 +154,25 @@ class EnhancedInferenceNode:
             logger.error(f"Failed to initialize backend {self.backend.value}: {e}")
             raise
 
+    def _load_transformers(self):
+        """Blocking tokenizer/model load; run it in a worker thread."""
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+        model = AutoModelForCausalLM.from_pretrained(self.model_name)
+
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+
+        model = model.to(self.device)
+        model.eval()
+        return tokenizer, model
+
     async def _init_transformers(self):
         """Initialize Transformers backend"""
         if not HAS_TRANSFORMERS:
             raise ImportError("Transformers not available")
 
         logger.info(f"Loading Transformers model: {self.model_name}")
-        self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(self.model_name)
-
-        if self.tokenizer.pad_token is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-
-        self.model = self.model.to(self.device)
-        self.model.eval()
+        self.tokenizer, self.model = await asyncio.to_thread(self._load_transformers)
 
     async def _init_llama_cpp(self):
         """Initialize llama.cpp backend"""
@@ -173,7 +183,8 @@ class EnhancedInferenceNode:
             raise ValueError("model_path required for llama.cpp backend")
 
         logger.info(f"Loading llama.cpp model: {self.model_path}")
-        self.llama_model = Llama(
+        self.llama_model = await asyncio.to_thread(
+            Llama,
             model_path=self.model_path,
             n_ctx=2048,
             n_threads=4,
@@ -207,6 +218,22 @@ class EnhancedInferenceNode:
         if not self.is_ready:
             raise HTTPException(status_code=503, detail="Node not ready")
 
+        # Do not queue past max_concurrent_requests: reject immediately so the
+        # gateway can retry on another node.
+        if self._inference_slots.locked():
+            raise HTTPException(
+                status_code=503,
+                detail="Node is at capacity",
+                headers={"Retry-After": "1"},
+            )
+        await self._inference_slots.acquire()
+        try:
+            return await self._process_inference(request)
+        finally:
+            self._inference_slots.release()
+
+    async def _process_inference(self, request: InferenceRequest) -> InferenceResponse:
+        """Run one admitted inference request (a concurrency slot is held)."""
         start_time = time.time()
 
         try:
@@ -231,11 +258,11 @@ class EnhancedInferenceNode:
             self.total_tokens_generated += tokens_generated
             self.total_processing_time += processing_time
 
-            return InferenceResponse(
+            return InferenceResponse(request_id=request.request_id,
                 response=response_text,
                 model=self.model_name,
                 tokens_generated=tokens_generated,
-                processing_time=processing_time,
+                processing_time=processing_time, cost_sol=0.001 + (tokens_generated * 0.0001),
                 node_id=self.node_id
             )
 
@@ -244,29 +271,47 @@ class EnhancedInferenceNode:
             logger.error(f"Inference failed: {e}")
             raise HTTPException(status_code=500, detail=str(e))
 
-    async def _process_transformers(self, request: InferenceRequest) -> str:
-        """Process using Transformers"""
-        inputs = self.tokenizer.encode(request.prompt, return_tensors="pt").to(self.device)
+    def _generate_transformers(self, prompt: str, max_tokens: int, temperature: float) -> str:
+        """Blocking tokenizer/model generation; run it in a worker thread."""
+        inputs = self.tokenizer.encode(prompt, return_tensors="pt").to(self.device)
 
         with torch.no_grad():
             outputs = self.model.generate(
                 inputs,
-                max_length=inputs.size(1) + request.max_tokens,
+                max_length=inputs.size(1) + max_tokens,
                 do_sample=True,
-                temperature=request.temperature,
+                temperature=temperature,
                 pad_token_id=self.tokenizer.eos_token_id
             )
 
-        response = self.tokenizer.decode(outputs[0], skip_special_tokens=True)
+        return self.tokenizer.decode(outputs[0], skip_special_tokens=True)
+
+    async def _process_transformers(self, request: InferenceRequest) -> str:
+        """Process using Transformers"""
+        response = await asyncio.to_thread(
+            self._generate_transformers,
+            request.prompt,
+            request.max_tokens,
+            request.temperature,
+        )
         return response[len(request.prompt):].strip()
+
+    def _generate_llama_cpp(self, prompt: str, max_tokens: int, temperature: float) -> dict:
+        """Blocking llama.cpp generation; run it in a worker thread."""
+        return self.llama_model(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            echo=False
+        )
 
     async def _process_llama_cpp(self, request: InferenceRequest) -> str:
         """Process using llama.cpp"""
-        output = self.llama_model(
+        output = await asyncio.to_thread(
+            self._generate_llama_cpp,
             request.prompt,
-            max_tokens=request.max_tokens,
-            temperature=request.temperature,
-            echo=False
+            request.max_tokens,
+            request.temperature,
         )
         return output['choices'][0]['text']
 

@@ -3,7 +3,7 @@ WebSocket connection manager for real-time updates
 """
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 import asyncio
 import json
@@ -56,7 +56,7 @@ class WebSocketManager:
         await self.send_to_connection(client_id, {
             "type": "subscribed",
             "channels": channels,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
     async def unsubscribe(self, client_id: str, channels: List[str]) -> None:
@@ -72,7 +72,7 @@ class WebSocketManager:
         await self.send_to_connection(client_id, {
             "type": "unsubscribed",
             "channels": channels,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
     async def broadcast_to_channel(self, channel: str, message: Dict[str, Any]) -> None:
@@ -84,7 +84,7 @@ class WebSocketManager:
         # Add metadata
         message_with_meta = {
             "type": channel,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "data": message,
         }
 
@@ -123,7 +123,7 @@ class WebSocketManager:
         """Broadcast a message to all connected clients"""
         message_with_meta = {
             "type": "broadcast",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "data": message,
         }
 
@@ -156,7 +156,7 @@ class WebSocketManager:
         elif msg_type == "ping":
             await self.send_to_connection(client_id, {
                 "type": "pong",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
             })
 
         else:

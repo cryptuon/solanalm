@@ -50,7 +50,7 @@ class User:
     role: UserRole
     wallet_address: Optional[str] = None
     api_key: Optional[str] = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     last_login: Optional[datetime] = None
     is_active: bool = True
     failed_login_attempts: int = 0
@@ -66,7 +66,7 @@ class APIKey:
     name: str
     permissions: List[str]
     rate_limit: int = 1000  # requests per hour
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: Optional[datetime] = None
     last_used: Optional[datetime] = None
     is_active: bool = True
@@ -76,7 +76,7 @@ class APIKey:
 class RateLimitEntry:
     """Rate limiting entry"""
     count: int = 0
-    window_start: datetime = field(default_factory=datetime.utcnow)
+    window_start: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     blocked_until: Optional[datetime] = None
 
 
@@ -204,7 +204,7 @@ class SecurityManager:
 
         expires_at = None
         if expires_in_days:
-            expires_at = datetime.utcnow() + timedelta(days=expires_in_days)
+            expires_at = datetime.now(timezone.utc) + timedelta(days=expires_in_days)
 
         api_key_obj = APIKey(
             key_id=key_id,
@@ -235,7 +235,7 @@ class SecurityManager:
                 return None
 
             # Check if user is locked out
-            if user.locked_until and datetime.utcnow() < user.locked_until:
+            if user.locked_until and datetime.now(timezone.utc) < user.locked_until:
                 return None
 
             return user
@@ -250,10 +250,10 @@ class SecurityManager:
         for api_key_obj in self.api_keys.values():
             if (api_key_obj.key_hash == key_hash and
                 api_key_obj.is_active and
-                (not api_key_obj.expires_at or datetime.utcnow() < api_key_obj.expires_at)):
+                (not api_key_obj.expires_at or datetime.now(timezone.utc) < api_key_obj.expires_at)):
 
                 # Update last used
-                api_key_obj.last_used = datetime.utcnow()
+                api_key_obj.last_used = datetime.now(timezone.utc)
 
                 # Get user
                 user = self.users.get(api_key_obj.user_id)
@@ -307,7 +307,7 @@ class SecurityManager:
                     user = self.users[user_id]
                     if not user.is_active:
                         return None
-                    user.last_login = datetime.utcnow()
+                    user.last_login = datetime.now(timezone.utc)
                     return user
                 return self._auto_register_wallet_user(wallet_address)
         except Exception:
@@ -400,8 +400,8 @@ class SecurityManager:
             "user_id": user.user_id,
             "username": user.username,
             "role": user.role.value,
-            "iat": datetime.utcnow(),
-            "exp": datetime.utcnow() + timedelta(hours=self.jwt_expiration_hours)
+            "iat": datetime.now(timezone.utc),
+            "exp": datetime.now(timezone.utc) + timedelta(hours=self.jwt_expiration_hours)
         }
 
         return jwt.encode(payload, self.jwt_secret, algorithm=self.jwt_algorithm)
@@ -411,7 +411,7 @@ class SecurityManager:
         if limit is None:
             limit = self.default_rate_limit
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         window_duration = timedelta(minutes=1)
 
         if identifier not in self.rate_limits:
@@ -538,7 +538,7 @@ class SecurityManager:
         """Get security system summary"""
         active_users = len([u for u in self.users.values() if u.is_active])
         active_api_keys = len([k for k in self.api_keys.values() if k.is_active])
-        blocked_ips = len([r for r in self.rate_limits.values() if r.blocked_until and datetime.utcnow() < r.blocked_until])
+        blocked_ips = len([r for r in self.rate_limits.values() if r.blocked_until and datetime.now(timezone.utc) < r.blocked_until])
 
         return {
             "users": {
@@ -556,7 +556,7 @@ class SecurityManager:
             },
             "security_events": {
                 "failed_logins_24h": self._count_failed_logins(),
-                "locked_accounts": len([u for u in self.users.values() if u.locked_until and datetime.utcnow() < u.locked_until])
+                "locked_accounts": len([u for u in self.users.values() if u.locked_until and datetime.now(timezone.utc) < u.locked_until])
             }
         }
 

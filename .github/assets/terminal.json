@@ -1,0 +1,36 @@
+{
+  "title": "solanalm: tests and the gateway, offline",
+  "cwd": ".",
+  "env": {
+    "PATH": "/tmp/slm-venv/bin:/usr/local/bin:/usr/bin:/bin",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "HF_HUB_OFFLINE": "1"
+  },
+  "setup": {
+    "note": "Run from the repository root with a Python 3.12 venv at /tmp/slm-venv set up as in AGENTS.md (CPU torch + requirements-ci.txt). The gateway keeps running after the recording; stop it afterwards (it listens on port 8001)."
+  },
+  "steps": [
+    {
+      "cmd": "# The CI suite: offline, payments simulated, no GPU, no Solana RPC"
+    },
+    {
+      "cmd": "python -m pytest -q -p no:cacheprovider -p no:warnings 2>&1 | tail -1",
+      "max_lines": 2,
+      "timeout": 900
+    },
+    {
+      "cmd": "# Start the real gateway (development mode simulates SOL payments)"
+    },
+    {
+      "cmd": "uvicorn core.gateway.server:app --port 8001 > /tmp/gateway.log 2>&1 & sleep 8"
+    },
+    {
+      "cmd": "curl -s localhost:8001/v1/health | python -m json.tool",
+      "max_lines": 6
+    },
+    {
+      "cmd": "curl -s localhost:8001/ | python -m json.tool | head -9",
+      "max_lines": 10
+    }
+  ]
+}

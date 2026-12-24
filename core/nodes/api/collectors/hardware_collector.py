@@ -4,7 +4,7 @@ Hardware metrics collector for real-time system monitoring
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 import asyncio
 import logging
@@ -23,7 +23,7 @@ except ImportError:
 @dataclass
 class HardwareMetrics:
     """Snapshot of hardware metrics"""
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     # CPU
     cpu_percent: float = 0.0
@@ -198,7 +198,7 @@ class HardwareCollector:
 
     def get_history(self, minutes: int = 60) -> List[Dict[str, Any]]:
         """Get historical metrics for the specified time period"""
-        cutoff = datetime.utcnow() - timedelta(minutes=minutes) if minutes > 0 else None
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes) if minutes > 0 else None
 
         from datetime import timedelta
 

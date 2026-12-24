@@ -7,6 +7,7 @@ Main entry point for the hybrid inference + federated learning network.
 Routes requests to nodes and handles Solana payments.
 """
 
+from contextlib import asynccontextmanager
 import os
 from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,7 +18,8 @@ import asyncio
 import logging
 import uvicorn
 
-from core.registry.node_registry import NodeRegistry, NodeError
+from core.gateway.serving import serve
+from core.registry.node_registry import NodeRegistry
 from core.payments.solana_client import SolanaPaymentClient
 from core.gateway.openai_compat import router as openai_router, init_openai_compat_router
 from core.privacy.onion_routing import PrivateInferenceGateway
@@ -36,10 +38,51 @@ logger = logging.getLogger(__name__)
 # Load settings
 settings = get_settings()
 
+# Global instances
+node_registry: Optional[NodeRegistry] = None
+payment_client: Optional[SolanaPaymentClient] = None
+private_gateway: Optional[PrivateInferenceGateway] = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize services on startup and clean up on shutdown."""
+    global node_registry, payment_client, private_gateway
+
+    logger.info("Starting SolanaLM Gateway...")
+
+    # Initialize node registry
+    node_registry = NodeRegistry()
+    await node_registry.initialize()
+
+    # Initialize Solana payment client
+    payment_client = SolanaPaymentClient()
+    await payment_client.initialize()
+
+    # Initialize OpenAI compatibility layer
+    init_openai_compat_router(node_registry, payment_client)
+
+    # Initialize private inference gateway
+    private_gateway = PrivateInferenceGateway(node_registry)
+
+    logger.info("Gateway services initialized successfully")
+
+    try:
+        yield
+    finally:
+        logger.info("Shutting down SolanaLM Gateway...")
+
+        if node_registry:
+            await node_registry.close()
+        if payment_client:
+            await payment_client.close()
+
+
 app = FastAPI(
     title="SolanaLM Gateway",
     description="Hybrid LLM Inference + Federated Learning Network",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan,
 )
 
 
@@ -119,46 +162,6 @@ app.add_middleware(
 # Include OpenAI-compatible router
 app.include_router(openai_router)
 
-# Global instances
-node_registry: Optional[NodeRegistry] = None
-payment_client: Optional[SolanaPaymentClient] = None
-private_gateway: Optional[PrivateInferenceGateway] = None
-
-
-@app.on_event("startup")
-async def startup_event():
-    """Initialize services on startup"""
-    global node_registry, payment_client
-
-    logger.info("Starting SolanaLM Gateway...")
-
-    # Initialize node registry
-    node_registry = NodeRegistry()
-    await node_registry.initialize()
-
-    # Initialize Solana payment client
-    payment_client = SolanaPaymentClient()
-    await payment_client.initialize()
-
-    # Initialize OpenAI compatibility layer
-    init_openai_compat_router(node_registry, payment_client)
-
-    # Initialize private inference gateway
-    private_gateway = PrivateInferenceGateway(node_registry)
-
-    logger.info("Gateway services initialized successfully")
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Clean up on shutdown"""
-    logger.info("Shutting down SolanaLM Gateway...")
-
-    if node_registry:
-        await node_registry.close()
-    if payment_client:
-        await payment_client.close()
-
 
 @app.get("/")
 async def root():
@@ -178,62 +181,7 @@ async def root():
 @app.post("/inference", response_model=InferenceResponse)
 async def inference_request(request: InferenceRequest):
     """Route inference request to available node"""
-    if not node_registry or not payment_client:
-        raise HTTPException(status_code=503, detail="Gateway not initialized")
-
-    # Find suitable node for the request
-    node = await node_registry.find_best_node(
-        model=request.model,
-        node_type="inference"
-    )
-
-    if not node:
-        raise HTTPException(
-            status_code=503,
-            detail="No available inference nodes for requested model"
-        )
-
-    try:
-        # Process payment
-        payment_result = await payment_client.process_payment(
-            from_wallet=request.wallet_address,
-            to_wallet=node.wallet_address,
-            amount=node.pricing.per_request,
-            metadata={"request_id": request.request_id}
-        )
-
-        # Forward request to node
-        response = await node.process_inference(request)
-
-        # Update node metrics
-        await node_registry.update_node_metrics(
-            node.node_id,
-            request_count=1,
-            success=True,
-            latency=response.processing_time
-        )
-
-        return response
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        if isinstance(e, NodeError):
-            logger.warning("Inference request failed: %s", e.detail)
-        else:
-            logger.error(f"Inference request failed: {str(e)}")
-
-        # Update failure metrics
-        if node:
-            await node_registry.update_node_metrics(
-                node.node_id,
-                request_count=1,
-                success=False
-            )
-
-        if isinstance(e, NodeError):
-            raise HTTPException(status_code=e.status_code, detail=e.detail) from e
-        raise HTTPException(status_code=500, detail=str(e))
+    return await serve(request, node_registry, payment_client)
 
 
 @app.get("/nodes", response_model=List[NodeCapabilities])

@@ -5,7 +5,7 @@ Database operations for users and API keys.
 """
 
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,7 +65,7 @@ class UserRepository(BaseRepository[UserModel]):
         """Update user's last login timestamp"""
         user = await self.get_by_user_id(user_id)
         if user:
-            user.last_login = datetime.utcnow()
+            user.last_login = datetime.now(timezone.utc)
             user.failed_login_attempts = 0
             await self.session.flush()
 
@@ -137,7 +137,7 @@ class APIKeyRepository(BaseRepository[APIKeyModel]):
         """Update last used timestamp"""
         key = await self.get_by_key_id(key_id)
         if key:
-            key.last_used = datetime.utcnow()
+            key.last_used = datetime.now(timezone.utc)
             key.total_requests += 1
             await self.session.flush()
 

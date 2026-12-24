@@ -7,7 +7,7 @@ import asyncio
 import time
 import logging
 from typing import Dict, List, Optional, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass, field
 from enum import Enum
 import json
@@ -29,7 +29,7 @@ class Metric:
     name: str
     type: MetricType
     value: float
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     labels: Dict[str, str] = field(default_factory=dict)
     description: str = ""
 
@@ -116,7 +116,7 @@ class MetricsCollector:
         if success:
             self.network_metrics.successful_requests += 1
             if cost > 0:
-                self.revenue_tracker.append((datetime.utcnow(), cost))
+                self.revenue_tracker.append((datetime.now(timezone.utc), cost))
                 self.network_metrics.total_revenue_sol += cost
         else:
             self.network_metrics.failed_requests += 1
@@ -152,7 +152,7 @@ class MetricsCollector:
             node_id=node_id,
             node_type=node_type,
             status="active",
-            last_heartbeat=datetime.utcnow()
+            last_heartbeat=datetime.now(timezone.utc)
         )
         self._update_node_counts()
 
@@ -160,7 +160,7 @@ class MetricsCollector:
         """Update node heartbeat and system metrics"""
         if node_id in self.node_metrics:
             node = self.node_metrics[node_id]
-            node.last_heartbeat = datetime.utcnow()
+            node.last_heartbeat = datetime.now(timezone.utc)
             node.status = "active"
 
             if system_metrics:
@@ -175,7 +175,7 @@ class MetricsCollector:
             self.network_metrics.average_response_time = sum(self.request_times) / len(self.request_times)
 
         return {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "network": {
                 "total_nodes": self.network_metrics.total_nodes,
                 "active_nodes": self.network_metrics.active_nodes,
@@ -202,7 +202,7 @@ class MetricsCollector:
             "node_id": node.node_id,
             "type": node.node_type,
             "status": self._get_node_status(node),
-            "uptime": (datetime.utcnow() - (node.last_heartbeat or datetime.utcnow())).total_seconds(),
+            "uptime": (datetime.now(timezone.utc) - (node.last_heartbeat or datetime.now(timezone.utc))).total_seconds(),
             "performance": {
                 "requests_served": node.requests_served,
                 "error_rate": node.errors / max(node.requests_served, 1),
@@ -271,7 +271,7 @@ class MetricsCollector:
         if not node.last_heartbeat:
             return "unknown"
 
-        time_since_heartbeat = datetime.utcnow() - node.last_heartbeat
+        time_since_heartbeat = datetime.now(timezone.utc) - node.last_heartbeat
         if time_since_heartbeat > timedelta(minutes=5):
             return "inactive"
         elif time_since_heartbeat > timedelta(minutes=2):
@@ -289,12 +289,12 @@ class MetricsCollector:
     def _calculate_requests_per_minute(self) -> float:
         """Calculate requests per minute over last hour"""
         recent_requests = [m for m in self.metrics.get("request_success", [])
-                          if datetime.utcnow() - m.timestamp < timedelta(hours=1)]
+                          if datetime.now(timezone.utc) - m.timestamp < timedelta(hours=1)]
         return len(recent_requests) / 60.0
 
     def _calculate_recent_revenue(self) -> float:
         """Calculate revenue in last 24 hours"""
-        cutoff = datetime.utcnow() - timedelta(days=1)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=1)
         recent_revenue = sum(cost for timestamp, cost in self.revenue_tracker if timestamp > cutoff)
         return recent_revenue
 
@@ -333,7 +333,7 @@ class MetricsCollector:
         while True:
             try:
                 # Remove old metrics (older than 24 hours)
-                cutoff = datetime.utcnow() - timedelta(days=1)
+                cutoff = datetime.now(timezone.utc) - timedelta(days=1)
 
                 for metric_name, metric_list in self.metrics.items():
                     # Remove old metrics

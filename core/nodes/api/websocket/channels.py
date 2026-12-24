@@ -45,7 +45,7 @@ class ChannelBroadcaster:
         if log_collector:
             log_collector.subscribe(self._on_log_entry)
         if event_emitter:
-            event_emitter.subscribe(self._on_event)
+            event_emitter.subscribe(self._handle_event)
 
     async def start(self) -> None:
         """Start all broadcast tasks"""
@@ -109,7 +109,7 @@ class ChannelBroadcaster:
         except Exception as e:
             logger.error(f"Error broadcasting log: {e}")
 
-    def _on_event(self, event: Any) -> None:
+    def _handle_event(self, event: Any) -> None:
         """Handle new event - broadcast immediately"""
         asyncio.create_task(self._broadcast_event(event))
 

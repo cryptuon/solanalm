@@ -5,7 +5,7 @@ Database operations for node registry and metrics.
 """
 
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -97,7 +97,7 @@ class NodeRepository(BaseRepository[NodeModel]):
         node = await self.get_by_node_id(node_id)
         if node:
             node.status = status
-            node.last_seen = datetime.utcnow()
+            node.last_seen = datetime.now(timezone.utc)
             await self.session.flush()
             return True
         return False
@@ -129,7 +129,7 @@ class NodeRepository(BaseRepository[NodeModel]):
         if latency is not None:
             metrics.total_response_time += latency
 
-        metrics.last_request_time = datetime.utcnow()
+        metrics.last_request_time = datetime.now(timezone.utc)
         await self.session.flush()
 
         # Update node's aggregated metrics
@@ -138,7 +138,7 @@ class NodeRepository(BaseRepository[NodeModel]):
             node.total_requests_served = metrics.total_requests
             node.success_rate = metrics.success_rate
             node.average_response_time = metrics.average_response_time
-            node.last_seen = datetime.utcnow()
+            node.last_seen = datetime.now(timezone.utc)
             await self.session.flush()
 
     async def record_health_check(
@@ -161,7 +161,7 @@ class NodeRepository(BaseRepository[NodeModel]):
         else:
             metrics.health_checks_failed += 1
 
-        metrics.last_heartbeat = datetime.utcnow()
+        metrics.last_heartbeat = datetime.now(timezone.utc)
         await self.session.flush()
 
     async def get_network_stats(self) -> dict:

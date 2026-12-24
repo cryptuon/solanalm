@@ -5,7 +5,7 @@ Database operations for payment transactions.
 """
 
 from typing import List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, and_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,7 +87,7 @@ class PaymentRepository(BaseRepository[PaymentModel]):
         if payment:
             payment.status = "confirmed"
             payment.block_height = block_height
-            payment.confirmed_at = datetime.utcnow()
+            payment.confirmed_at = datetime.now(timezone.utc)
             await self.session.flush()
             return payment
         return None
@@ -149,7 +149,7 @@ class PaymentRepository(BaseRepository[PaymentModel]):
         since: Optional[datetime] = None
     ) -> dict:
         """Get wallet balance changes (received - sent)"""
-        since = since or datetime.utcnow() - timedelta(days=30)
+        since = since or datetime.now(timezone.utc) - timedelta(days=30)
 
         # Calculate received
         received_result = await self.session.execute(
@@ -184,7 +184,7 @@ class PaymentRepository(BaseRepository[PaymentModel]):
 
     async def get_payment_stats(self) -> dict:
         """Get overall payment statistics"""
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         day_ago = now - timedelta(days=1)
         week_ago = now - timedelta(days=7)
 

@@ -2,7 +2,7 @@
 Training-specific endpoints for training nodes
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 
@@ -56,7 +56,7 @@ def get_training_endpoints(node: Any):
                 "total_epochs": getattr(node, 'total_epochs', 3),
                 "current_loss": stats.get('average_loss', None),
                 "samples_processed": stats.get('samples_trained', 0),
-                "started_at": getattr(node, 'round_start_time', datetime.utcnow()).isoformat() if hasattr(node, 'round_start_time') else None,
+                "started_at": getattr(node, 'round_start_time', datetime.now(timezone.utc)).isoformat() if hasattr(node, 'round_start_time') else None,
                 "expected_reward": getattr(node, 'expected_reward', 0.0),
             },
         }
@@ -78,8 +78,8 @@ def get_training_endpoints(node: Any):
         for i, round_data in enumerate(history):
             if isinstance(round_data, dict):
                 rounds.append(round_data)
-            elif hasattr(round_data, 'dict'):
-                rounds.append(round_data.dict())
+            elif hasattr(round_data, 'model_dump'):
+                rounds.append(round_data.model_dump(mode="json"))
 
         # Apply pagination
         paginated = rounds[offset:offset + limit]

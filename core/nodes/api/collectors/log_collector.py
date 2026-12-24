@@ -4,7 +4,7 @@ Log collector for capturing and streaming node logs
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 import asyncio
 import logging
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class LogEntry:
     """Structured log entry"""
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     level: str = "INFO"
     source: str = "node"
     message: str = ""
@@ -42,7 +42,7 @@ class LogHandler(logging.Handler):
         """Capture a log record"""
         try:
             entry = LogEntry(
-                timestamp=datetime.fromtimestamp(record.created),
+                timestamp=datetime.fromtimestamp(record.created, timezone.utc),
                 level=record.levelname,
                 source=record.name,
                 message=record.getMessage(),

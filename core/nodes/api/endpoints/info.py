@@ -2,7 +2,7 @@
 Node information endpoints
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends
 
@@ -28,7 +28,7 @@ def get_node_info_endpoint(node: Any):
             "wallet_address": getattr(node, 'wallet_address', 'unknown'),
             "endpoint_url": f"http://{getattr(node, 'host', 'localhost')}:{getattr(node, 'port', 8100)}",
             "gateway_url": getattr(node, 'gateway_url', None),
-            "started_at": getattr(node, 'start_time', datetime.utcnow()).isoformat() if hasattr(node, 'start_time') else datetime.utcnow().isoformat(),
+            "started_at": getattr(node, 'start_time', datetime.now(timezone.utc)).isoformat() if hasattr(node, 'start_time') else datetime.now(timezone.utc).isoformat(),
             "uptime_seconds": _calculate_uptime(node),
             "supported_models": getattr(node, 'supported_models', [getattr(node, 'model_name', 'unknown')]),
             "backend_type": getattr(node, 'backend_type', None),
@@ -60,8 +60,8 @@ def get_node_info_endpoint(node: Any):
         if hasattr(node, 'get_node_capabilities'):
             try:
                 caps = await node.get_node_capabilities()
-                if hasattr(caps, 'dict'):
-                    return caps.dict()
+                if hasattr(caps, 'model_dump'):
+                    return caps.model_dump(mode="json")
                 return caps
             except Exception:
                 pass
@@ -85,8 +85,8 @@ def get_node_info_endpoint(node: Any):
             "per_training_round": 0.0,
             "minimum_payment": 0.0005,
         })
-        if hasattr(pricing, 'dict'):
-            pricing = pricing.dict()
+        if hasattr(pricing, 'model_dump'):
+            pricing = pricing.model_dump(mode="json")
 
         return {
             "node_id": getattr(node, 'node_id', 'unknown'),
@@ -109,7 +109,7 @@ def _calculate_uptime(node: Any) -> float:
     if start_time is None:
         return 0.0
     if isinstance(start_time, datetime):
-        return (datetime.utcnow() - start_time).total_seconds()
+        return (datetime.now(timezone.utc) - start_time).total_seconds()
     return 0.0
 
 

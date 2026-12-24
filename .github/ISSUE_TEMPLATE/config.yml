@@ -3,9 +3,9 @@ contact_links:
   - name: Question or help
     url: https://github.com/cryptuon/solanalm/discussions/categories/q-a
     about: Ask usage and setup questions in Discussions Q&A.
-  - name: Report a security vulnerability
+  - name: Report a security finding privately
     url: https://github.com/cryptuon/solanalm/security/advisories/new
-    about: Report vulnerabilities privately. Do not open a public issue.
+    about: Security findings are public issues with the security label by default (see SECURITY.md). Use this only when a finding must stay private.
   - name: Roadmap board
     url: https://github.com/orgs/cryptuon/projects/1
     about: See planned work and pick something up.

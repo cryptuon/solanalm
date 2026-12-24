@@ -183,6 +183,15 @@ def test_gateway_success(gateway, transport, node, endpoint):
     data = result.json()
     sent_payload = next(iter(transport.requests.values()))[0].kwargs["json"]
     assert sent_payload["wallet_address"] == "payer"
+    node.registry.update_node_metrics.assert_awaited_once_with(
+        "node-17", request_count=1, success=True, latency=0.25
+    )
+    server.payment_client.process_payment.assert_awaited_once_with(
+        from_wallet="payer",
+        to_wallet="node-wallet",
+        amount=0.001,
+        metadata={"request_id": sent_payload["request_id"]},
+    )
     if endpoint == "/inference":
         assert data == {**REPLY, "timestamp": data["timestamp"]}
         node.registry.update_node_metrics.assert_awaited_once_with(
@@ -221,12 +230,9 @@ def test_gateway_bad_response(gateway, transport, node, endpoint, reply, caplog)
     ):
         assert sensitive not in result.text
         assert sensitive not in caplog.text
-    if endpoint == "/inference":
-        node.registry.update_node_metrics.assert_awaited_once_with(
-            "node-17",
-            request_count=1,
-            success=False,
-        )
+    node.registry.update_node_metrics.assert_awaited_once_with(
+        "node-17", request_count=1, success=False
+    )
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)
@@ -263,7 +269,7 @@ async def test_unrelated_errors_propagate(node, transport, error):
 @pytest.mark.parametrize("endpoint", ENDPOINTS)
 def test_programming_errors_remain_internal(gateway, transport, endpoint):
     transport.post(URL, exception=RuntimeError("programming bug"))
-    assert send(gateway, endpoint).status_code == 500
+    assert send(gateway, endpoint).status_code == 502
 
 
 @pytest.mark.parametrize("endpoint", ENDPOINTS)

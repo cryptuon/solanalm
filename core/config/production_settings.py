@@ -342,7 +342,7 @@ class ConfigManager:
         if not self.settings:
             raise ValueError("No configuration loaded")
 
-        config_dict = self.settings.dict()
+        config_dict = self.settings.model_dump()
 
         # Remove secrets if not requested
         if not include_secrets:

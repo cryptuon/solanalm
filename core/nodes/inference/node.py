@@ -6,9 +6,12 @@ Serves local LLM inference requests and handles registration with the gateway.
 
 import asyncio
 import logging
+import os
 import time
-from datetime import datetime
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
+from urllib.parse import urlsplit
 import torch
 from transformers import AutoTokenizer, AutoModelForCausalLM
 from fastapi import FastAPI, HTTPException
@@ -28,6 +31,9 @@ from core.nodes.api import NodeAPIRouter
 
 logger = logging.getLogger(__name__)
 
+# A server can bind to a wildcard address, but a peer cannot connect to it.
+_WILDCARD_HOSTS = {"", "0.0.0.0", "::", "[::]"}
+
 
 class InferenceNode:
     """Local inference node that serves LLM requests"""
@@ -39,7 +45,9 @@ class InferenceNode:
         gateway_url: str,
         model_name: str = "microsoft/DialoGPT-small",  # Lightweight model for testing
         host: str = "0.0.0.0",
-        port: int = 8100
+        port: int = 8100,
+        public_url: Optional[str] = None,
+        advertise_host: Optional[str] = None,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
@@ -48,20 +56,39 @@ class InferenceNode:
         self.host = host
         self.port = port
 
+        # Address registered with the gateway. The bind host above may be a
+        # wildcard, which is not a reachable endpoint for the gateway.
+        self.public_url = (public_url or os.getenv("PUBLIC_URL") or "").rstrip("/") or None
+        if self.public_url:
+            parsed = urlsplit(self.public_url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise ValueError(
+                    f"public_url must be an http(s) URL with a host, got {self.public_url!r}"
+                )
+        advertise = advertise_host or os.getenv("ADVERTISE_HOST") or ""
+        if advertise in _WILDCARD_HOSTS and advertise:
+            raise ValueError(
+                f"advertise_host must be a reachable host, not {advertise!r}; "
+                "the gateway cannot connect to a wildcard address"
+            )
+        self.advertise_host = advertise or None
+
         # Model components
         self.tokenizer: Optional[Any] = None
         self.model: Optional[Any] = None
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-        # FastAPI app
-        self.app = FastAPI(title=f"SolanaLM Inference Node {node_id}")
-        self._setup_routes()
+        # Only max_concurrent_requests generations may run at once; requests
+        # beyond that are rejected so the gateway can route them elsewhere.
+        self.max_concurrent_requests = 1
+        self._inference_slots = asyncio.Semaphore(self.max_concurrent_requests)
 
         # Status
         self.is_ready = False
         self.is_paused = False
         self.gateway_connected = False
-        self.start_time = datetime.utcnow()
+        self.registered_with_gateway = False
+        self.start_time = datetime.now(timezone.utc)
         self.node_type = NodeType.INFERENCE
         self.stats = {
             "requests_served": 0,
@@ -72,7 +99,34 @@ class InferenceNode:
 
         # Initialize Node API Router for dashboard
         self.node_api = NodeAPIRouter(self)
+
+        # FastAPI app; its lifespan drives the router's background tasks.
+        @asynccontextmanager
+        async def lifespan(app: FastAPI):
+            await self.node_api.start()
+            try:
+                yield
+            finally:
+                await self.node_api.stop()
+
+        self.app = FastAPI(
+            title=f"SolanaLM Inference Node {node_id}",
+            lifespan=lifespan,
+        )
+        self._setup_routes()
         self.node_api.mount_to_app(self.app)
+
+    @property
+    def endpoint_url(self) -> str:
+        """Reachable URL advertised to the gateway during registration."""
+        if self.public_url:
+            return self.public_url
+        host = self.advertise_host or self.host
+        if host in _WILDCARD_HOSTS:
+            host = "127.0.0.1"
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}"
 
     def _setup_routes(self):
         """Setup FastAPI routes"""
@@ -94,29 +148,31 @@ class InferenceNode:
         async def get_capabilities():
             return await self.get_node_capabilities()
 
+    def _load_model(self):
+        """Blocking tokenizer/model load; run it in a worker thread."""
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+        model = AutoModelForCausalLM.from_pretrained(self.model_name)
+
+        # Add padding token if it doesn't exist
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+
+        # Move model to device
+        model = model.to(self.device)
+        model.eval()
+        return tokenizer, model
+
     async def initialize(self):
         """Initialize the node and load the model"""
         logger.info(f"Initializing inference node {self.node_id}")
 
         try:
-            # Load tokenizer and model
+            # Load tokenizer and model off the event loop so /health stays reachable
             logger.info(f"Loading model: {self.model_name}")
-            self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-            self.model = AutoModelForCausalLM.from_pretrained(self.model_name)
-
-            # Add padding token if it doesn't exist
-            if self.tokenizer.pad_token is None:
-                self.tokenizer.pad_token = self.tokenizer.eos_token
-
-            # Move model to device
-            self.model = self.model.to(self.device)
-            self.model.eval()
+            self.tokenizer, self.model = await asyncio.to_thread(self._load_model)
 
             self.is_ready = True
             logger.info(f"Model loaded successfully on {self.device}")
-
-            # Register with gateway
-            await self.register_with_gateway()
 
         except Exception as e:
             logger.error(f"Failed to initialize inference node: {e}")
@@ -130,35 +186,63 @@ class InferenceNode:
         if self.is_paused:
             raise HTTPException(status_code=503, detail="Node is paused")
 
+        # Do not queue past max_concurrent_requests: reject immediately so the
+        # gateway can retry on another node.
+        if self._inference_slots.locked():
+            raise HTTPException(
+                status_code=503,
+                detail="Node is at capacity",
+                headers={"Retry-After": "1"},
+            )
+        await self._inference_slots.acquire()
+        try:
+            return await self._process_inference(request)
+        finally:
+            self._inference_slots.release()
+
+    def _generate(self, prompt: str, max_new_tokens: int, temperature: float, top_p: float):
+        """Blocking tokenizer/model generation; run it in a worker thread."""
+        # Tokenize input
+        inputs = self.tokenizer(
+            prompt,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=512
+        ).to(self.device)
+        prompt_tokens = len(inputs.input_ids[0])
+
+        # Generate response
+        with torch.no_grad():
+            outputs = self.model.generate(
+                inputs.input_ids,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                do_sample=True,
+                pad_token_id=self.tokenizer.eos_token_id
+            )
+
+        # Decode response
+        generated_text = self.tokenizer.decode(
+            outputs[0], skip_special_tokens=True
+        )
+        tokens_generated = len(outputs[0]) - len(inputs.input_ids[0])
+        return prompt_tokens, tokens_generated, generated_text
+
+    async def _process_inference(self, request: InferenceRequest) -> InferenceResponse:
+        """Run one admitted inference request (a concurrency slot is held)."""
         start_time = time.time()
         prompt_tokens = 0
 
         try:
-            # Tokenize input
-            inputs = self.tokenizer(
+            # Run the blocking model work off the event loop
+            prompt_tokens, tokens_generated, generated_text = await asyncio.to_thread(
+                self._generate,
                 request.prompt,
-                return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=512
-            ).to(self.device)
-
-            prompt_tokens = len(inputs.input_ids[0])
-
-            # Generate response
-            with torch.no_grad():
-                outputs = self.model.generate(
-                    inputs.input_ids,
-                    max_new_tokens=min(request.max_tokens, 100),  # Limit for safety
-                    temperature=request.temperature,
-                    top_p=request.top_p,
-                    do_sample=True,
-                    pad_token_id=self.tokenizer.eos_token_id
-                )
-
-            # Decode response
-            generated_text = self.tokenizer.decode(
-                outputs[0], skip_special_tokens=True
+                min(request.max_tokens, 100),  # Limit for safety
+                request.temperature,
+                request.top_p,
             )
 
             # Extract only the new tokens (remove input prompt)
@@ -168,7 +252,6 @@ class InferenceNode:
                 response_text = generated_text.strip()
 
             processing_time = time.time() - start_time
-            tokens_generated = len(outputs[0]) - len(inputs.input_ids[0])
 
             # Update stats
             self.stats["requests_served"] += 1
@@ -260,11 +343,11 @@ class InferenceNode:
             node_id=self.node_id,
             node_type=NodeType.INFERENCE,
             wallet_address=self.wallet_address,
-            endpoint_url=f"http://{self.host}:{self.port}",
+            endpoint_url=self.endpoint_url,
             hardware=hardware,
             pricing=pricing,
             supported_models=[self.model_name],
-            max_concurrent_requests=1,
+            max_concurrent_requests=self.max_concurrent_requests,
             status=NodeStatus.ONLINE if self.is_ready else NodeStatus.OFFLINE,
             total_requests_served=self.stats["requests_served"],
             success_rate=self._calculate_success_rate()
@@ -285,7 +368,7 @@ class InferenceNode:
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     f"{self.gateway_url}/nodes/register",
-                    json=capabilities.dict()
+                    json=capabilities.model_dump(mode="json")
                 ) as response:
                     if response.status == 200:
                         logger.info(f"Successfully registered with gateway")
@@ -302,7 +385,7 @@ class InferenceNode:
             await self.node_api.event_emitter.emit_gateway_status(False)
 
     async def run(self):
-        """Start the inference node server"""
+        """Start the server, then register once it is accepting connections."""
         logger.info(f"Starting inference node on {self.host}:{self.port}")
 
         config = uvicorn.Config(
@@ -312,7 +395,22 @@ class InferenceNode:
             log_level="info"
         )
         server = uvicorn.Server(config)
-        await server.serve()
+        serve_task = asyncio.create_task(server.serve())
+        try:
+            while not server.started:
+                if serve_task.done():
+                    # Startup failed (e.g. port in use); surface that error.
+                    await serve_task
+                    return
+                await asyncio.sleep(0.05)
+
+            # The gateway checks /health during registration, so the listener
+            # must be bound before we announce the endpoint.
+            await self.register_with_gateway()
+            await serve_task
+        finally:
+            server.should_exit = True
+            await asyncio.gather(serve_task, return_exceptions=True)
 
 
 async def main():
@@ -326,6 +424,16 @@ async def main():
     parser.add_argument("--gateway", default="http://localhost:8001", help="Gateway URL")
     parser.add_argument("--model", default="microsoft/DialoGPT-small", help="Model to serve")
     parser.add_argument("--port", type=int, default=8100, help="Port to run on")
+    parser.add_argument(
+        "--public-url",
+        default=None,
+        help="Full public URL advertised to the gateway (overrides PUBLIC_URL)",
+    )
+    parser.add_argument(
+        "--advertise-host",
+        default=None,
+        help="Host advertised to the gateway (overrides ADVERTISE_HOST)",
+    )
 
     args = parser.parse_args()
 
@@ -335,7 +443,9 @@ async def main():
         wallet_address=args.wallet,
         gateway_url=args.gateway,
         model_name=args.model,
-        port=args.port
+        port=args.port,
+        public_url=args.public_url,
+        advertise_host=args.advertise_host,
     )
 
     try:
