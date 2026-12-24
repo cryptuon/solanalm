@@ -284,22 +284,29 @@ class NodeRegistry:
         self.last_health_check = datetime.now(timezone.utc)
 
     async def _check_node_health(self, node_id: str, node: NodeCapabilities):
-        """Check health of a specific node"""
+        """Check health of a specific node."""
+        metrics = self.node_metrics.get(node_id)
+        healthy = False
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(f"{node.endpoint_url}/health", timeout=10) as response:
-                    if response.status == 200:
-                        node.status = NodeStatus.ONLINE
-                        node.last_seen = datetime.now(timezone.utc)
-                        self.node_metrics[node_id]["health_checks_passed"] += 1
-                    else:
-                        node.status = NodeStatus.OFFLINE
-                        self.node_metrics[node_id]["health_checks_failed"] += 1
-
+                    healthy = response.status == 200
         except Exception as e:
             logger.warning(f"Health check failed for node {node_id}: {e}")
+
+        # The node may have been unregistered or re-registered while the request
+        # was in flight; a result from a stale registration must not touch the
+        # current one (issue #79).
+        if self.nodes.get(node_id) is not node or self.node_metrics.get(node_id) is not metrics:
+            return
+
+        if healthy:
+            node.status = NodeStatus.ONLINE
+            node.last_seen = datetime.now(timezone.utc)
+            metrics["health_checks_passed"] += 1
+        else:
             node.status = NodeStatus.OFFLINE
-            self.node_metrics[node_id]["health_checks_failed"] += 1
+            metrics["health_checks_failed"] += 1
 
 
 class NetworkNode:

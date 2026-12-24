@@ -15,7 +15,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from core.models.schemas import HardwareSpecs, NodeCapabilities, NodeType, TrainingRound
+from core.models.schemas import (
+    HardwareSpecs,
+    NodeCapabilities,
+    NodeStatus,
+    NodeType,
+    TrainingRound,
+)
 from core.nodes.api.endpoints.info import get_node_info_endpoint
 from core.nodes.api.endpoints.training import get_training_endpoints
 from core.registry.node_registry import NodeRegistry
@@ -537,3 +543,171 @@ def test_training_history_serialization():
         {"round_id": "dict-round"},
     ]
     assert data["count"] == data["total"] == 2
+
+
+# --- Health checks racing with registration changes (#79) ---
+
+
+async def _wait_until(predicate, timeout=5):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("timed out waiting for condition")
+        await asyncio.sleep(0)
+
+
+class _BlockingResponse:
+    """Fake aiohttp response that completes only when the test releases it."""
+
+    def __init__(self, release, status=200, error=None):
+        self.release = release
+        self.status = status
+        self.error = error
+        self.started = asyncio.Event()
+
+    async def __aenter__(self):
+        self.started.set()
+        await self.release.wait()
+        if self.error:
+            raise self.error
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+
+class _BlockingSession:
+    """Fake aiohttp.ClientSession shared by every check started in a test."""
+
+    def __init__(self, status=200, error=None):
+        self.status = status
+        self.error = error
+        self.release = asyncio.Event()
+        self.responses = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return None
+
+    def get(self, url, timeout=None):
+        response = _BlockingResponse(self.release, self.status, self.error)
+        self.responses.append(response)
+        return response
+
+
+async def _register_node(registry, monkeypatch, node_id="node-79"):
+    monkeypatch.setattr(registry, "_validate_node_endpoint", AsyncMock(return_value=True))
+    caps = NodeCapabilities(
+        node_id=node_id,
+        node_type=NodeType.INFERENCE,
+        wallet_address="wallet",
+        endpoint_url="http://node.invalid",
+        supported_models=["model"],
+        hardware=HARDWARE,
+        pricing=dict(per_request=0.001, per_token=0.0001),
+    )
+    await registry.register_node(caps)
+    return caps
+
+
+@pytest.mark.asyncio
+async def test_health_check_dropped_after_unregister(monkeypatch):
+    registry = NodeRegistry()
+    caps = await _register_node(registry, monkeypatch)
+    session = _BlockingSession(status=200)
+    monkeypatch.setattr("aiohttp.ClientSession", lambda: session)
+
+    check = asyncio.create_task(registry._check_node_health(caps.node_id, caps))
+    await _wait_until(lambda: bool(session.responses))
+    await registry.unregister_node(caps.node_id)
+    session.release.set()
+    await check  # must complete without raising
+
+    assert caps.node_id not in registry.nodes
+    assert caps.node_id not in registry.node_metrics
+
+
+@pytest.mark.asyncio
+async def test_stale_health_check_does_not_touch_replacement(monkeypatch):
+    registry = NodeRegistry()
+    old = await _register_node(registry, monkeypatch)
+    session = _BlockingSession(status=200)
+    monkeypatch.setattr("aiohttp.ClientSession", lambda: session)
+
+    check = asyncio.create_task(registry._check_node_health(old.node_id, old))
+    await _wait_until(lambda: bool(session.responses))
+
+    replacement = await _register_node(registry, monkeypatch)
+    replacement.status = NodeStatus.OFFLINE
+    seen_before = replacement.last_seen
+    session.release.set()
+    await check
+
+    assert registry.nodes[old.node_id] is replacement
+    assert replacement.status == NodeStatus.OFFLINE
+    assert replacement.last_seen == seen_before
+    assert registry.node_metrics[old.node_id]["health_checks_passed"] == 0
+    assert registry.node_metrics[old.node_id]["health_checks_failed"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "session_kwargs,expected_status,expected_counter",
+    [
+        ({"status": 200}, NodeStatus.ONLINE, "health_checks_passed"),
+        ({"status": 503}, NodeStatus.OFFLINE, "health_checks_failed"),
+        (
+            {"error": "aiohttp.ClientConnectionError"},
+            NodeStatus.OFFLINE,
+            "health_checks_failed",
+        ),
+    ],
+)
+async def test_health_check_updates_unchanged_registration(
+    monkeypatch, session_kwargs, expected_status, expected_counter
+):
+    import aiohttp
+
+    registry = NodeRegistry()
+    caps = await _register_node(registry, monkeypatch)
+    if session_kwargs.get("error") == "aiohttp.ClientConnectionError":
+        session_kwargs["error"] = aiohttp.ClientConnectionError("offline failure")
+    session = _BlockingSession(**session_kwargs)
+    monkeypatch.setattr("aiohttp.ClientSession", lambda: session)
+
+    check = asyncio.create_task(registry._check_node_health(caps.node_id, caps))
+    await _wait_until(lambda: bool(session.responses))
+    session.release.set()
+    await check
+
+    other_counter = (
+        "health_checks_failed"
+        if expected_counter == "health_checks_passed"
+        else "health_checks_passed"
+    )
+    metrics = registry.node_metrics[caps.node_id]
+    assert caps.status == expected_status
+    assert metrics[expected_counter] == 1
+    assert metrics[other_counter] == 0
+
+
+@pytest.mark.asyncio
+async def test_health_check_batch_continues_when_registration_changes(monkeypatch):
+    registry = NodeRegistry()
+    await _register_node(registry, monkeypatch, node_id="node-a")
+    caps_b = await _register_node(registry, monkeypatch, node_id="node-b")
+    session = _BlockingSession(status=200)
+    monkeypatch.setattr("aiohttp.ClientSession", lambda: session)
+
+    batch = asyncio.create_task(registry._perform_health_checks())
+    await _wait_until(lambda: len(session.responses) == 2)
+    await registry.unregister_node("node-a")
+    session.release.set()
+    await batch  # must not raise
+
+    assert "node-a" not in registry.nodes
+    assert "node-a" not in registry.node_metrics
+    assert caps_b.status == NodeStatus.ONLINE
+    assert registry.node_metrics["node-b"]["health_checks_passed"] == 1
