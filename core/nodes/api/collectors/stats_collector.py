@@ -69,10 +69,19 @@ class StatsCollector:
             logger.debug(f"Recorded earning: {record.amount_sol} SOL")
 
     async def confirm_pending_earning(self, transaction_signature: str, amount_sol: float) -> None:
-        """Move pending earning to confirmed"""
+        """Move the pending earning matching the signature and amount to confirmed."""
         async with self._lock:
-            self._pending_earnings_sol -= amount_sol
-            self._total_earnings_sol += amount_sol
+            for record in self.earnings_history:
+                if (
+                    record.status == "pending"
+                    and record.transaction_signature == transaction_signature
+                    and record.amount_sol == amount_sol
+                ):
+                    record.status = "confirmed"
+                    self._pending_earnings_sol -= amount_sol
+                    self._total_earnings_sol += amount_sol
+                    logger.debug(f"Confirmed earning {transaction_signature}: {amount_sol} SOL")
+                    return
 
     def get_current_stats(self) -> Dict[str, Any]:
         """Get current aggregated statistics"""
