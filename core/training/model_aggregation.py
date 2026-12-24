@@ -84,10 +84,19 @@ class ModelAggregator:
 
         # Check tensor shapes
         for layer_name in reference_keys:
-            reference_shape = self._get_tensor_shape(updates[0].model_weights[layer_name])
+            try:
+                reference_shape = self._get_tensor_shape(updates[0].model_weights[layer_name])
+            except ValueError as exc:
+                logger.error(f"Invalid tensor for {layer_name} in update from {updates[0].node_id}: {exc}")
+                return False
 
             for update in updates[1:]:
-                if self._get_tensor_shape(update.model_weights[layer_name]) != reference_shape:
+                try:
+                    shape = self._get_tensor_shape(update.model_weights[layer_name])
+                except ValueError as exc:
+                    logger.error(f"Invalid tensor for {layer_name} in update from {update.node_id}: {exc}")
+                    return False
+                if shape != reference_shape:
                     logger.error(f"Mismatched tensor shape for {layer_name} in update from {update.node_id}")
                     return False
 
@@ -222,16 +231,15 @@ class ModelAggregator:
         """Get shape of tensor (nested list structure)"""
         if isinstance(tensor, (int, float)):
             return ()
-        elif isinstance(tensor, list):
-            if not tensor:
-                return (0,)
-            elif isinstance(tensor[0], (int, float)):
-                return (len(tensor),)
-            else:
-                # Assume all sublists have same length
-                return (len(tensor),) + self._get_tensor_shape(tensor[0])
-        else:
+        if not isinstance(tensor, list):
             raise ValueError(f"Unsupported tensor type: {type(tensor)}")
+        if not tensor:
+            return (0,)
+        element_shape = self._get_tensor_shape(tensor[0])
+        for item in tensor[1:]:
+            if self._get_tensor_shape(item) != element_shape:
+                raise ValueError("Ragged tensor: all elements must have the same shape")
+        return (len(tensor),) + element_shape
 
     def _calculate_weight_magnitude(self, weights: Any) -> float:
         """Calculate magnitude of weight tensor"""
@@ -457,6 +465,9 @@ class RobustAggregation(ModelAggregator):
         if len(updates) < 3:
             logger.warning("Robust aggregation requires at least 3 updates, falling back to standard aggregation")
             return super().aggregate(updates, weighting_strategy)
+
+        if not self.validate_updates(updates):
+            raise ValueError("Updates failed validation")
 
         if robustness_method == "coordinate_wise_median":
             return self._coordinate_wise_median(updates)
