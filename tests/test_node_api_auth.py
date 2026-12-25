@@ -1,6 +1,7 @@
 """Offline regression coverage for the node operator security boundary."""
 
 import secrets
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from core.nodes.api.collectors.log_collector import LogEntry
 from core.nodes.api.router import NodeAPIRouter
 
 
@@ -235,6 +237,85 @@ def test_token_is_not_in_config_repr(operator):
     from core.config.settings import NodeOperatorConfig
 
     assert operator[4] not in repr(NodeOperatorConfig())
+
+
+def test_log_filtering_and_pagination(operator):
+    client, api, _, headers, _ = operator
+    base = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    entries = [
+        LogEntry(
+            timestamp=base.replace(minute=4),
+            level="ERROR",
+            source="core.nodes.inference",
+            message="inference timeout after 30s",
+        ),
+        LogEntry(
+            timestamp=base.replace(minute=1),
+            level="INFO",
+            source="core.nodes.inference",
+            message="inference warmup done",
+        ),
+        LogEntry(
+            timestamp=base.replace(minute=3),
+            level="ERROR",
+            source="core.gateway.server",
+            message="inference backend unavailable",
+        ),
+        LogEntry(
+            timestamp=base.replace(minute=2),
+            level="ERROR",
+            source="core.nodes.inference",
+            message="model weights loaded",
+        ),
+        LogEntry(
+            timestamp=base.replace(minute=0),
+            level="ERROR",
+            source="core.nodes.inference",
+            message="inference request failed",
+        ),
+        LogEntry(
+            timestamp=base.replace(minute=5),
+            level="WARNING",
+            source="core.nodes.inference",
+            message="inference batch slow",
+        ),
+    ]
+    api.log_collector.entries.extend(entries)
+    params = {"level": "error", "source": "NODES", "search": "Inference"}
+
+    first = client.get(
+        "/api/v1/node/logs", headers=headers, params={**params, "limit": 1, "offset": 0}
+    )
+    assert first.status_code == 200
+    body = first.json()
+    assert body["count"] == 1
+    assert body["limit"] == 1
+    assert body["offset"] == 0
+    assert [log["message"] for log in body["logs"]] == [
+        "inference timeout after 30s"
+    ]
+    assert body["logs"][0]["level"] == "ERROR"
+    assert body["logs"][0]["source"] == "core.nodes.inference"
+    assert body["logs"][0]["timestamp"] == base.replace(minute=4).isoformat()
+
+    second = client.get(
+        "/api/v1/node/logs", headers=headers, params={**params, "limit": 1, "offset": 1}
+    )
+    body = second.json()
+    assert body["count"] == 1
+    assert body["offset"] == 1
+    assert [log["message"] for log in body["logs"]] == [
+        "inference request failed"
+    ]
+
+    empty = client.get(
+        "/api/v1/node/logs", headers=headers, params={**params, "limit": 1, "offset": 2}
+    )
+    body = empty.json()
+    assert body["count"] == 0
+    assert body["limit"] == 1
+    assert body["offset"] == 2
+    assert body["logs"] == []
 
 
 @pytest.fixture
