@@ -98,36 +98,60 @@ class AnonymousPaymentRouter:
 
         return payment
 
+    # Noise ranges per privacy level, in whole percent (inclusive). The lower
+    # bound is 1%, never 0%: zero noise would pay the exact real amount and
+    # defeat the obfuscation.
+    NOISE_PERCENT_RANGES = {
+        "standard": (1, 20),
+        "high": (1, 50),
+        "maximum": (1, 100),
+    }
+
+    # Common payment tiers used by the "maximum" level (SOL).
+    COMMON_PAYMENT_TIERS = (0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0)
+
+    @staticmethod
+    def _noise_factor(low_percent: int, high_percent: int) -> float:
+        """Return 1 + a random whole-percent noise in [low_percent, high_percent]."""
+        return 1 + (low_percent + secrets.randbelow(high_percent - low_percent + 1)) / 100
+
     def _obfuscate_amount(self, amount: float, privacy_level: str) -> Decimal:
         """
-        Obfuscate payment amount to hide actual cost
+        Obfuscate payment amount to hide actual cost.
 
-        Techniques:
-        - Add random noise
-        - Round to common amounts
-        - Split into multiple transactions
+        The obfuscated amount is what is actually paid, so it is always strictly
+        greater than ``amount`` (never equal, never an underpayment):
+
+        - "standard": amount + 1-20% random noise.
+        - "high": amount + 1-50% random noise, then rounded to the nearest
+          0.01 SOL. If rounding would bring it back to (or below) the real
+          amount, e.g. for sub-cent amounts, the unrounded value is used.
+          Rounding up can add more than 50% for amounts under ~0.01 SOL.
+        - "maximum": the smallest common tier >= amount (the amount itself
+          above the largest tier) + 1-100% random noise.
+
+        Unknown levels return the amount unchanged.
         """
 
         if privacy_level == "standard":
-            # Add 0-20% random noise
-            noise_factor = 1 + (secrets.randbelow(21) / 100)
+            noise_factor = self._noise_factor(*self.NOISE_PERCENT_RANGES["standard"])
             return Decimal(str(amount * noise_factor))
 
         elif privacy_level == "high":
-            # Add 0-50% noise and round to nearest 0.01. Sub-cent amounts are
-            # not rounded: rounding 0.001 SOL to 0.01 granularity paid 0.
-            noise_factor = 1 + (secrets.randbelow(51) / 100)
+            noise_factor = self._noise_factor(*self.NOISE_PERCENT_RANGES["high"])
             obfuscated = amount * noise_factor
             rounded = round(obfuscated, 2)
-            if rounded < amount:
+            if rounded <= amount:
                 return Decimal(str(obfuscated))
             return Decimal(str(rounded))
 
         elif privacy_level == "maximum":
-            # Round to common payment tiers + significant noise
-            common_amounts = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0]
-            base_amount = min(common_amounts, key=lambda x: abs(x - amount))
-            noise_factor = 1 + (secrets.randbelow(101) / 100)  # 0-100% noise
+            # Round *up* to a tier: rounding to the nearest tier could pick one
+            # below the amount and, with low noise, underpay.
+            base_amount = next(
+                (tier for tier in self.COMMON_PAYMENT_TIERS if tier >= amount), amount
+            )
+            noise_factor = self._noise_factor(*self.NOISE_PERCENT_RANGES["maximum"])
             return Decimal(str(base_amount * noise_factor))
 
         return Decimal(str(amount))
