@@ -37,6 +37,9 @@ class ChatCompletionRequest(BaseModel):
     model: str = Field(..., description="Model to use")
     messages: List[ChatMessage] = Field(..., description="Chat messages")
     max_tokens: Optional[int] = Field(default=100, description="Max tokens to generate")
+    max_completion_tokens: Optional[int] = Field(
+        default=None, description="Max tokens to generate (newer OpenAI clients)"
+    )
     temperature: Optional[float] = Field(default=0.7, ge=0.0, le=2.0)
     top_p: Optional[float] = Field(default=1.0, ge=0.0, le=1.0)
     stream: Optional[bool] = Field(default=False, description="Stream response")
@@ -183,13 +186,18 @@ async def create_chat_completion(
 
     # Convert chat messages to prompt
     prompt = convert_messages_to_prompt(request.messages)
+    max_tokens = (
+        request.max_completion_tokens
+        if request.max_completion_tokens is not None
+        else request.max_tokens
+    )
 
     # Create internal inference request
     inference_request = InferenceRequest(
         model=request.model,
         prompt=prompt,
         wallet_address=wallet_address,
-        max_tokens=request.max_tokens or 100,
+        max_tokens=max_tokens or 100,
         temperature=request.temperature or 0.7,
         top_p=request.top_p or 1.0,
         metadata={"openai_compat": True, "user": request.user},

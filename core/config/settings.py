@@ -266,6 +266,11 @@ class NodeConfig(BaseSettings):
         default="microsoft/DialoGPT-small",
         env="MODEL_NAME"
     )
+    max_inference_tokens: int = Field(
+        default=100,
+        ge=1,
+        env="MAX_INFERENCE_TOKENS"
+    )
     supported_models: str = Field(
         default="",
         env="SUPPORTED_MODELS",

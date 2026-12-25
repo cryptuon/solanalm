@@ -36,7 +36,8 @@ async def run_inference_node(config):
         gateway_url=config.gateway_url,
         model_name=config.model_name,
         host=config.node_host,
-        port=config.node_port
+        port=config.node_port,
+        max_inference_tokens=config.max_inference_tokens
     )
 
     await node.initialize()
