@@ -98,6 +98,11 @@ class SolanaLMConfig(BaseSettings):
     base_inference_cost_sol: float = Field(default=0.001, env="BASE_INFERENCE_COST_SOL")
     base_training_reward_sol: float = Field(default=0.1, env="BASE_TRAINING_REWARD_SOL")
     proxy_markup_multiplier: float = Field(default=2.0, env="PROXY_MARKUP_MULTIPLIER")
+    proxy_models_file: Optional[str] = Field(
+        default=None,
+        env="PROXY_MODELS_FILE",
+        description="Path to YAML file mapping proxy model names to provider settings",
+    )
 
     # API Keys (optional - for proxy nodes)
     openai_api_key: Optional[str] = Field(default=None, env="OPENAI_API_KEY")

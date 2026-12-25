@@ -9,10 +9,12 @@ import asyncio
 import logging
 import time
 import uuid
+from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 import aiohttp
+import yaml
 from fastapi import FastAPI, HTTPException
 import uvicorn
 import os
@@ -27,9 +29,51 @@ from core.models.schemas import (
     HardwareSpecs,
     PricingConfig
 )
+from core.config.settings import get_settings
 from core.nodes.api import NodeAPIRouter
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_PROXY_PROVIDERS = ("openai", "anthropic")
+DEFAULT_PROXY_MODELS_FILE = Path(__file__).resolve().parents[3] / "config" / "proxy_models.example.yaml"
+PROXY_MODEL_REQUIRED_KEYS = ("provider", "model", "api_key_env", "endpoint", "cost_per_token")
+
+
+def load_proxy_models(path: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """Load proxy model definitions from YAML.
+
+    Uses ``path`` when given, otherwise PROXY_MODELS_FILE, otherwise the
+    documented example file.
+    """
+    config_path = Path(path or get_settings().proxy_models_file or DEFAULT_PROXY_MODELS_FILE)
+    try:
+        with config_path.open("r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Proxy model config {config_path} is not valid YAML: {exc}") from exc
+
+    if not data:
+        raise ValueError(f"Proxy model config {config_path} is empty")
+    if not isinstance(data, dict):
+        raise ValueError(f"Proxy model config {config_path} must be a mapping of model names")
+
+    models: Dict[str, Dict[str, Any]] = {}
+    for name, entry in data.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"Proxy model {name!r} in {config_path} must be a mapping")
+        provider = entry.get("provider")
+        if provider not in SUPPORTED_PROXY_PROVIDERS:
+            raise ValueError(
+                f"Proxy model {name!r} has unknown provider {provider!r}; "
+                f"expected one of: {', '.join(SUPPORTED_PROXY_PROVIDERS)}"
+            )
+        missing = [key for key in PROXY_MODEL_REQUIRED_KEYS if key not in entry]
+        if missing:
+            raise ValueError(
+                f"Proxy model {name!r} is missing required keys: {', '.join(missing)}"
+            )
+        models[name] = entry
+    return models
 
 
 class ProxyNode:
@@ -50,29 +94,7 @@ class ProxyNode:
         self.port = port
 
         # API configurations
-        self.api_configs = {
-            "openai-gpt-3.5": {
-                "provider": "openai",
-                "model": "gpt-3.5-turbo",
-                "api_key_env": "OPENAI_API_KEY",
-                "endpoint": "https://api.openai.com/v1/chat/completions",
-                "cost_per_token": 0.000002  # $0.002 per 1K tokens
-            },
-            "openai-gpt-4": {
-                "provider": "openai",
-                "model": "gpt-4",
-                "api_key_env": "OPENAI_API_KEY",
-                "endpoint": "https://api.openai.com/v1/chat/completions",
-                "cost_per_token": 0.00003  # $0.03 per 1K tokens
-            },
-            "anthropic-claude": {
-                "provider": "anthropic",
-                "model": "claude-3-haiku-20240307",
-                "api_key_env": "ANTHROPIC_API_KEY",
-                "endpoint": "https://api.anthropic.com/v1/messages",
-                "cost_per_token": 0.000001  # $0.001 per 1K tokens
-            }
-        }
+        self.api_configs = load_proxy_models()
 
         # Status
         self.is_ready = False

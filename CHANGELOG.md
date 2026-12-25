@@ -12,6 +12,7 @@ No version has been tagged yet. SolanaLM is experimental: payments are simulated
 ### Added
 
 - An OpenAI-compatible gateway (`/v1/chat/completions`, `/v1/completions`) that routes to registered inference nodes and meters each request for payment in SOL.
+- Proxy node model IDs come from a YAML config file (`PROXY_MODELS_FILE`, defaulting to `config/proxy_models.example.yaml`) and unknown providers fail fast (#10).
 - Federated-learning aggregation (FedAvg, FedProx, FedAdam, SCAFFOLD), run in-process; the coordinator simulates node updates.
 - A web frontend and an operator Terminal UI.
 - GitHub Actions CI (flake8 fatal checks and pytest on Python 3.12).
