@@ -114,7 +114,7 @@ def _load_module(monkeypatch, relative_path, name):
     return module
 
 
-def _make_inference_node(monkeypatch):
+def _make_inference_node(monkeypatch, **kwargs):
     module = _load_module(
         monkeypatch, "core/nodes/inference/node.py", "_concurrency_inference"
     )
@@ -132,6 +132,7 @@ def _make_inference_node(monkeypatch):
         wallet_address="node-wallet",
         gateway_url="http://gateway.invalid",
         model_name="stub-model",
+        **kwargs,
     )
     node.tokenizer = _FakeTokenizer()
     node.model = _StubModel()
@@ -255,6 +256,39 @@ async def test_single_request_behaviour_unchanged(monkeypatch):
     assert call["pad_token_id"] == _FakeTokenizer.eos_token_id
     # The model ran in a worker thread, not on the event loop thread.
     assert node.model.thread_ids[0] != threading.get_ident()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cap, requested, expected",
+    [
+        (250, 250, 250),
+        (300, 150, 150),
+        (300, 400, 300),
+    ],
+)
+async def test_inference_token_cap_is_configurable(monkeypatch, cap, requested, expected):
+    _, node, _ = _make_inference_node(monkeypatch, max_inference_tokens=cap)
+    node.model = _StubModel(delay=0.0)
+
+    async with _client(node.app) as client:
+        response = await client.post("/inference", json=_payload(max_tokens=requested))
+
+    assert response.status_code == 200
+    assert node.model.calls[0]["max_new_tokens"] == expected
+
+
+def test_node_config_token_cap_defaults_and_reads_env(monkeypatch):
+    from core.config.settings import NodeConfig
+
+    monkeypatch.setenv("NODE_ID", "node-86")
+    monkeypatch.setenv("WALLET_ADDRESS", "node-wallet")
+    monkeypatch.setenv("NODE_TYPE", "inference")
+    monkeypatch.delenv("MAX_INFERENCE_TOKENS", raising=False)
+    assert NodeConfig().max_inference_tokens == 100
+
+    monkeypatch.setenv("MAX_INFERENCE_TOKENS", "300")
+    assert NodeConfig().max_inference_tokens == 300
 
 
 @pytest.mark.asyncio

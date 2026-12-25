@@ -48,6 +48,7 @@ class InferenceNode:
         port: int = 8100,
         public_url: Optional[str] = None,
         advertise_host: Optional[str] = None,
+        max_inference_tokens: int = 100,
     ):
         self.node_id = node_id
         self.wallet_address = wallet_address
@@ -55,6 +56,7 @@ class InferenceNode:
         self.model_name = model_name
         self.host = host
         self.port = port
+        self.max_inference_tokens = max_inference_tokens
 
         # Address registered with the gateway. The bind host above may be a
         # wildcard, which is not a reachable endpoint for the gateway.
@@ -240,7 +242,7 @@ class InferenceNode:
             prompt_tokens, tokens_generated, generated_text = await asyncio.to_thread(
                 self._generate,
                 request.prompt,
-                min(request.max_tokens, 100),  # Limit for safety
+                min(request.max_tokens, self.max_inference_tokens),
                 request.temperature,
                 request.top_p,
             )

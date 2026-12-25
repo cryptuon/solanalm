@@ -228,6 +228,34 @@ class TestOpenAICompat:
         assert len(data["choices"]) == 1
         assert data["choices"][0]["text"] == "Hello! How can I help you today?"
 
+    @pytest.mark.parametrize(
+        "field, expected",
+        [
+            ("max_tokens", 50),
+            ("max_completion_tokens", 50),
+            (None, 100),
+        ],
+    )
+    def test_chat_completion_forwards_requested_max_tokens(
+        self, test_client, mock_registry, field, expected
+    ):
+        request_data = {
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "Hello"}],
+        }
+        if field:
+            request_data[field] = 50
+
+        response = test_client.post(
+            "/v1/chat/completions",
+            json=request_data,
+            headers={"Authorization": "Bearer sk-wallet456"},
+        )
+
+        assert response.status_code == 200
+        request = mock_registry.find_best_node.return_value.process_inference.await_args.args[0]
+        assert request.max_tokens == expected
+
     def test_health_check(self, test_client):
         """Test health check endpoint"""
         response = test_client.get("/v1/health")
