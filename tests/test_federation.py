@@ -10,6 +10,7 @@ import pytest
 import asyncio
 import json
 import tempfile
+from copy import deepcopy
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 from typing import Dict, List
@@ -486,6 +487,7 @@ class TestModelAggregation:
             "layer1.bias": [0.0, 0.5, -0.02],
         }
 
+        before = deepcopy(original_weights)
         decompressed = aggregator.decompress_model(
             aggregator.compress_model(original_weights, method="sparsification")
         )
@@ -495,7 +497,7 @@ class TestModelAggregation:
         assert decompressed["layer1.bias"] == [0.0, 0.5, -0.02]
         assert all(len(row) == 2 for row in decompressed["layer1.weight"])
         # The caller's weights are left untouched.
-        assert original_weights["layer1.weight"][0] == [0.0005, -0.0005]
+        assert original_weights == before
 
 
 class TestTrainingIncentives:

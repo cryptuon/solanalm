@@ -11,6 +11,7 @@ No version has been tagged yet. SolanaLM is experimental: payments are simulated
 
 ### Added
 
+- Regression coverage for sparsification at both threshold boundaries and for preserving the original weights and biases (#75).
 - An OpenAI-compatible gateway (`/v1/chat/completions`, `/v1/completions`) that routes to registered inference nodes and meters each request for payment in SOL.
 - Chat completions accept `max_completion_tokens` as well as `max_tokens`, and the inference node token cap is configurable with `MAX_INFERENCE_TOKENS` (default 100) (#86).
 - Proxy node model IDs come from a YAML config file (`PROXY_MODELS_FILE`, defaulting to `config/proxy_models.example.yaml`) and unknown providers fail fast (#10).
