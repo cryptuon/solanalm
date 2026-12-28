@@ -10,6 +10,7 @@ import pytest
 import asyncio
 import json
 import tempfile
+from copy import deepcopy
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 from typing import Dict, List
@@ -478,6 +479,25 @@ class TestModelAggregation:
             for a, b in zip(row_in, row_out):
                 assert abs(a - b) <= step / 2 + 1e-9
         assert decompressed["b"] == [0.0, 0.0]
+
+    def test_sparsification_round_trip(self, aggregator):
+        """Sparsification zeroes magnitudes below 0.001 and keeps values at or above it (issue #75)"""
+        original_weights = {
+            "layer1.weight": [[0.0005, -0.0005], [0.001, -0.001]],
+            "layer1.bias": [0.0, 0.5, -0.02],
+        }
+
+        before = deepcopy(original_weights)
+        decompressed = aggregator.decompress_model(
+            aggregator.compress_model(original_weights, method="sparsification")
+        )
+
+        assert list(decompressed) == list(original_weights)
+        assert decompressed["layer1.weight"] == [[0.0, 0.0], [0.001, -0.001]]
+        assert decompressed["layer1.bias"] == [0.0, 0.5, -0.02]
+        assert all(len(row) == 2 for row in decompressed["layer1.weight"])
+        # The caller's weights are left untouched.
+        assert original_weights == before
 
 
 class TestTrainingIncentives:
