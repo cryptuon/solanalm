@@ -1,7 +1,7 @@
 # SolanaLM Dockerfile (Revised)
 
 ## Base Image
-FROM nvidia/cuda:12.1.1-devel-ubuntu22.04
+FROM nvidia/cuda:13.5.1-devel-ubuntu22.04
 
 ## Environment Variables
 ENV DEBIAN_FRONTEND=noninteractive
