@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed } from 'vue';
+import { onMounted, onUnmounted } from 'vue';
 import { useNodeStore } from '@/stores/nodeStore';
 import { useMetricsStore } from '@/stores/metricsStore';
 import StatsCard from '@/components/dashboard/StatsCard.vue';
