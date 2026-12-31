@@ -29,6 +29,13 @@ updates:
 
   - package-ecosystem: docker
     directory: /docker
+    ignore:
+      # CUDA 13 needs R580+ host drivers and drops pre-Turing GPUs; node operators decide when to move.
+      - dependency-name: nvidia/cuda
+        update-types: ["version-update:semver-major"]
+      # Locked deps lack wheels past 3.12 (asyncpg 0.29 fails to build on 3.13); move with poetry.lock.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     schedule:
       interval: weekly
     groups:
