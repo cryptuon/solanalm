@@ -33,6 +33,7 @@ XFAIL_MISSING_API = pytest.mark.xfail(
     reason="privacy circuit API not implemented; see cryptuon/solanalm#5",
     strict=False,
 )
+from core.privacy import anonymous_payments
 from core.privacy.anonymous_payments import AnonymousPaymentRouter, PrivatePaymentGateway
 from core.nodes.onion_handler import OnionNodeHandler
 from core.models.schemas import NodeCapabilities, InferenceRequest
@@ -238,33 +239,62 @@ class TestAnonymousPayments:
         mock_client.process_payment.return_value.transaction_signature = "test-signature"
         return PrivatePaymentGateway(mock_client)
 
-    def test_amount_obfuscation_standard(self, payment_router):
-        """Test standard amount obfuscation (0-20% noise)"""
-        original_amount = 0.001
-        obfuscated = payment_router._obfuscate_amount(original_amount, "standard")
+    # Noise is drawn with secrets.randbelow(n). Pin it to its lowest (0) and
+    # highest (n - 1) draw so the bounds are checked deterministically instead
+    # of relying on a random sample (cryptuon/solanalm#45).
+    @staticmethod
+    def _pin_noise(draw):
+        """Patch secrets.randbelow to always return the lowest or highest draw."""
+        if draw == "min":
+            side_effect = lambda n: 0
+        else:
+            side_effect = lambda n: n - 1
+        return patch.object(anonymous_payments.secrets, "randbelow", side_effect=side_effect)
+
+    @pytest.mark.parametrize("level, max_noise", [
+        ("standard", 0.20),
+        ("high", 0.50),
+        ("maximum", 1.00),
+    ])
+    @pytest.mark.parametrize("draw", ["min", "max"])
+    def test_amount_obfuscation_noise_bounds(self, payment_router, level, max_noise, draw):
+        """Noise is always 1%..max%: never zero, never above the documented range"""
+        original_amount = 0.001  # a common tier, sub-cent so "high" does not round
+        with self._pin_noise(draw):
+            obfuscated = payment_router._obfuscate_amount(original_amount, level)
 
         assert isinstance(obfuscated, Decimal)
-        assert float(obfuscated) >= original_amount * 1.0  # At least original
-        assert float(obfuscated) <= original_amount * 1.2  # At most 20% more
+        if draw == "min":
+            assert float(obfuscated) == pytest.approx(original_amount * 1.01)
+        else:
+            assert float(obfuscated) == pytest.approx(original_amount * (1 + max_noise))
+        assert obfuscated > Decimal(str(original_amount))
 
-    def test_amount_obfuscation_high(self, payment_router):
-        """Test high amount obfuscation (0-50% noise)"""
-        original_amount = 0.001
-        obfuscated = payment_router._obfuscate_amount(original_amount, "high")
+    @pytest.mark.parametrize("level", ["standard", "high", "maximum"])
+    @pytest.mark.parametrize("amount", [0.0001, 0.001, 0.003, 0.1, 0.75, 2.0])
+    def test_amount_obfuscation_never_underpays_or_matches(self, payment_router, level, amount):
+        """At the lowest noise draw the paid amount is still strictly above the real one"""
+        with self._pin_noise("min"):
+            obfuscated = payment_router._obfuscate_amount(amount, level)
+        assert obfuscated > Decimal(str(amount))
 
-        assert isinstance(obfuscated, Decimal)
-        assert float(obfuscated) >= original_amount * 1.0
-        assert float(obfuscated) <= original_amount * 1.5  # At most 50% more
+    def test_amount_obfuscation_high_rounds_to_cent(self, payment_router):
+        """High level rounds to 0.01 SOL when that stays above the real amount"""
+        with self._pin_noise("max"):
+            obfuscated = payment_router._obfuscate_amount(0.123, "high")
+        assert obfuscated == Decimal("0.18")  # 0.123 * 1.5 = 0.1845 -> 0.18
 
-    def test_amount_obfuscation_maximum(self, payment_router):
-        """Test maximum amount obfuscation (common tiers + 0-100% noise)"""
-        original_amount = 0.001
-        obfuscated = payment_router._obfuscate_amount(original_amount, "maximum")
+    def test_amount_obfuscation_maximum_rounds_up_to_tier(self, payment_router):
+        """Maximum level uses the smallest tier >= amount, never a lower one"""
+        with self._pin_noise("min"):
+            # Nearest tier to 0.003 is 0.001 (a tie with 0.005); rounding down
+            # to it would underpay even with 100% noise.
+            obfuscated = payment_router._obfuscate_amount(0.003, "maximum")
+        assert float(obfuscated) == pytest.approx(0.005 * 1.01)
 
-        assert isinstance(obfuscated, Decimal)
-        # Should be rounded to common tier with significant noise
-        assert float(obfuscated) >= original_amount * 1.0
-        assert float(obfuscated) <= original_amount * 2.0  # Up to 100% noise
+    def test_amount_obfuscation_unknown_level_passthrough(self, payment_router):
+        """Unknown privacy levels leave the amount unchanged"""
+        assert payment_router._obfuscate_amount(0.001, "none") == Decimal("0.001")
 
     @pytest.mark.asyncio
     async def test_payment_mixing_creation(self, payment_router):
@@ -279,13 +309,15 @@ class TestAnonymousPayments:
     @pytest.mark.asyncio
     async def test_payment_execution_standard(self, payment_gateway):
         """Test standard payment execution (direct routing)"""
-        payment = await payment_gateway.process_private_payment(
-            circuit_id="test-circuit",
-            source_wallet="source-wallet",
-            target_wallet="target-wallet",
-            amount_sol=0.001,
-            privacy_level="standard"
-        )
+        # Lowest noise draw: used to be 0% noise and fail ~1 run in 21 (#45).
+        with self._pin_noise("min"):
+            payment = await payment_gateway.process_private_payment(
+                circuit_id="test-circuit",
+                source_wallet="source-wallet",
+                target_wallet="target-wallet",
+                amount_sol=0.001,
+                privacy_level="standard"
+            )
 
         assert payment.payment_id is not None
         assert payment.circuit_id == "test-circuit"
@@ -295,13 +327,15 @@ class TestAnonymousPayments:
     @pytest.mark.asyncio
     async def test_payment_execution_maximum(self, payment_gateway):
         """Test maximum privacy payment (mixing)"""
-        payment = await payment_gateway.process_private_payment(
-            circuit_id="test-circuit",
-            source_wallet="source-wallet",
-            target_wallet="target-wallet",
-            amount_sol=0.001,
-            privacy_level="maximum"
-        )
+        # Lowest noise draw: used to be 0% noise and fail ~1 run in 101.
+        with self._pin_noise("min"):
+            payment = await payment_gateway.process_private_payment(
+                circuit_id="test-circuit",
+                source_wallet="source-wallet",
+                target_wallet="target-wallet",
+                amount_sol=0.001,
+                privacy_level="maximum"
+            )
 
         assert payment.payment_id is not None
         assert payment.mix_id is not None  # Should be added to mix
@@ -397,7 +431,7 @@ class TestPrivacySecurityProperties:
     def test_payment_unlinkability(self):
         """Test that payments cannot be linked to requests"""
         # Payment amount obfuscation makes it hard to correlate
-        # Noise is random (51 levels), so use enough samples that a full
+        # Noise is random (50 levels), so use enough samples that a full
         # collision is practically impossible instead of a 5-sample check
         # that failed ~6% of runs.
         original_amounts = [0.001] * 20
