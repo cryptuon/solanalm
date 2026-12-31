@@ -1,5 +1,6 @@
 """Offline transport regressions for the gateway's network node contract."""
 
+from decimal import Decimal
 import asyncio
 import inspect
 import json
@@ -190,7 +191,8 @@ def test_gateway_success(gateway, transport, node, endpoint):
     server.payment_client.process_payment.assert_awaited_once_with(
         from_wallet="payer",
         to_wallet="node-wallet",
-        amount=0.001,
+        # Prepaid ceiling: per_request + per_token * max_tokens (0.001 + 0.0001 * 100).
+        amount=Decimal("0.0110"),
         metadata={"request_id": sent_payload["request_id"]},
     )
     if endpoint == "/inference":
@@ -204,7 +206,7 @@ def test_gateway_success(gateway, transport, node, endpoint):
         server.payment_client.process_payment.assert_awaited_once_with(
             from_wallet="payer",
             to_wallet="node-wallet",
-            amount=0.001,
+            amount=Decimal("0.0110"),
             metadata={"request_id": "request-17"},
         )
     else:

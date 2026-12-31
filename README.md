@@ -72,9 +72,17 @@ flowchart LR
 ```
 
 For `/inference`, supply a Solana address in `wallet_address`. For `/v1/chat/completions` and `/v1/completions`,
-pass it as the bearer token. All three routes select a node, charge once before forwarding the request, and record
-node success or failure. Payments are simulated by default. If no node is available, the gateway returns HTTP 503
-without charging. If the node fails after charging, the gateway returns HTTP 502.
+pass it as the bearer token. All three routes select a node by score from the registry, charge once before
+forwarding the request, and record node success or failure. The charge is the ceiling
+`per_request + per_token * max_tokens` in SOL, and the node reports that same ceiling as `cost_sol`, even if
+generation ends early. Unused tokens are not refunded ([#48](https://github.com/cryptuon/solanalm/issues/48)).
+Payments are simulated by default. If no node is available, the gateway returns HTTP 503 without charging. If the
+node fails after charging, the gateway returns HTTP 502. Direct node calls report the cost of actual completion tokens.
+
+Operators can set `PRICE_PER_REQUEST` and `PRICE_PER_TOKEN` or override them with `--price-per-request` and
+`--price-per-token`. Authenticated updates at `POST /api/v1/node/control/update-pricing` apply to subsequent
+requests until restart. Proxies use the same advertised fees. Setting `SOL_USD_RATE` enables separate reporting
+of provider costs in SOL with `PROXY_MARKUP` applied.
 
 ## Features
 

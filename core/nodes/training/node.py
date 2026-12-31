@@ -50,6 +50,13 @@ class TrainingNode:
         host: str = "0.0.0.0",
         port: int = 8200
     ):
+        self.pricing_config: PricingConfig = PricingConfig(
+            per_request=0.0,  # Training nodes don't charge per request
+            per_token=0.0,
+            per_training_round=0.01,  # Charge per training round participation
+            minimum_payment=0.005
+        )
+
         self.node_id = node_id
         self.wallet_address = wallet_address
         self.gateway_url = gateway_url
@@ -71,6 +78,7 @@ class TrainingNode:
         self.is_ready = False
         self.is_paused = False
         self.gateway_connected = False
+        self.registered_with_gateway = False
         self.start_time = datetime.now(timezone.utc)
         self.node_type = NodeType.TRAINING
         self.training_history: List[Dict[str, Any]] = []
@@ -421,20 +429,13 @@ class TrainingNode:
                 network_speed_mbps=100
             )
 
-        pricing = PricingConfig(
-            per_request=0.0,  # Training nodes don't charge per request
-            per_token=0.0,
-            per_training_round=0.01,  # Charge per training round participation
-            minimum_payment=0.005
-        )
-
         return NodeCapabilities(
             node_id=self.node_id,
             node_type=NodeType.TRAINING,
             wallet_address=self.wallet_address,
             endpoint_url=f"http://{self.host}:{self.port}",
             hardware=hardware,
-            pricing=pricing,
+            pricing=self.pricing_config,
             supported_models=[self.model_name],
             max_concurrent_requests=1,  # Training is sequential
             status=NodeStatus.ONLINE if self.is_ready else NodeStatus.OFFLINE,
@@ -454,6 +455,7 @@ class TrainingNode:
                 ) as response:
                     if response.status == 200:
                         self.gateway_connected = True
+                        self.registered_with_gateway = True
                         logger.info("Successfully registered training node with gateway")
                         await self.node_api.emit_event(
                             event_type="gateway_connected",

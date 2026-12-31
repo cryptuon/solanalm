@@ -15,6 +15,7 @@ import uvicorn
 
 from core.gateway import server
 from core.nodes.proxy.node import ProxyNode
+from core.payments.pricing import quote
 from core.registry.node_registry import NodeRegistry
 
 
@@ -128,7 +129,8 @@ async def test_simllm_inference(gateway, model, profile, stream, status):
         charge.assert_awaited_once_with(
             from_wallet="caller",
             to_wallet=proxy.wallet_address,
-            amount=(await proxy.get_node_capabilities()).pricing.per_request,
+            # The gateway prepays the ceiling for the default max_tokens (100).
+            amount=quote((await proxy.get_node_capabilities()).pricing, 100),
             metadata={"request_id": body["request_id"]},
         )
     else:

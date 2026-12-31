@@ -114,12 +114,17 @@ async def test_shared_charging(path, mock_registry, offline_rpc, monkeypatch):
                 )
 
             assert response.status_code == 200
-            request = node.process_inference.await_args.args[0]
-            charge.assert_awaited_once_with(request, node, payment)
+            forwarded = node.process_inference.await_args.args[0]
+            charge.assert_awaited_once()
+            request, charged_node, charged_client = charge.await_args.args
+            assert (charged_node, charged_client) == (node, payment)
+            # The node receives the charged request plus the pricing snapshot.
+            assert forwarded.request_id == request.request_id
+            assert forwarded.pricing_snapshot == node.pricing
             (transaction,) = payment.payment_history.values()
             assert transaction.from_wallet == payer
             assert transaction.to_wallet == node.wallet_address
-            assert transaction.amount_sol == 0.001
+            assert transaction.amount_sol == pytest.approx(0.011)  # 0.001 + 0.0001 * 100
             mock_registry.update_node_metrics.assert_awaited_once_with(
                 "test-node", request_count=1, success=True, latency=0.5
             )
