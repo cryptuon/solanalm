@@ -30,6 +30,7 @@ REPLY = dict(
     tokens_generated=3,
     cost_sol=0.001,
     node_id="node-17",
+    usage=None,  # optional upstream token counts (OpenAI-compatible backends)
 )
 BAD_REPLIES = [
     {"body": "{secret-upstream-body"},
