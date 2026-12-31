@@ -359,8 +359,13 @@ class NetworkNode:
                     timeout=60,
                 ) as response:
                     if response.status != 200:
+                        # Pass upstream rate limits and timeouts through; all
+                        # other node HTTP errors are a 502.
                         raise NodeError(
-                            f"Upstream node returned HTTP {response.status}"
+                            f"Upstream node returned HTTP {response.status}",
+                            status_code=response.status
+                            if response.status in (429, 504)
+                            else 502,
                         )
                     try:
                         return InferenceResponse.model_validate(await response.json())

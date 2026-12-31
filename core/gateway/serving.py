@@ -36,6 +36,10 @@ async def serve(
             model=request.model, node_type="inference"
         )
         if not node:
+            node = await node_registry.find_best_node(
+                model=request.model, node_type="proxy"
+            )
+        if not node:
             raise HTTPException(
                 status_code=503, detail="No available nodes for requested model"
             )
