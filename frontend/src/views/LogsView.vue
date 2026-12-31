@@ -86,9 +86,9 @@ const formatTime = (timestamp: string): string => {
           class="px-4 py-2 hover:bg-gray-50 dark:hover:bg-gray-800"
         >
           <div class="flex items-start space-x-4">
-            <span class="text-gray-400 w-20 flex-shrink-0">{{ formatTime(log.timestamp) }}</span>
-            <span :class="['w-16 flex-shrink-0 font-medium', levelColor(log.level)]">{{ log.level }}</span>
-            <span class="text-gray-500 w-32 flex-shrink-0">{{ log.source }}</span>
+            <span class="text-gray-400 w-20 shrink-0">{{ formatTime(log.timestamp) }}</span>
+            <span :class="['w-16 shrink-0 font-medium', levelColor(log.level)]">{{ log.level }}</span>
+            <span class="text-gray-500 w-32 shrink-0">{{ log.source }}</span>
             <span class="text-gray-900 dark:text-white flex-1">{{ log.message }}</span>
           </div>
         </div>

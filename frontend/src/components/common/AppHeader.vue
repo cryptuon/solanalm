@@ -27,7 +27,7 @@ const statusText = computed(() => {
       <!-- Logo and title -->
       <div class="flex items-center space-x-4">
         <div class="flex items-center space-x-2">
-          <span class="text-2xl font-bold bg-gradient-to-r from-solana-purple to-solana-green bg-clip-text text-transparent">
+          <span class="text-2xl font-bold bg-linear-to-r from-solana-purple to-solana-green bg-clip-text text-transparent">
             SolanaLM
           </span>
           <span class="text-gray-500 dark:text-gray-400">Dashboard</span>
