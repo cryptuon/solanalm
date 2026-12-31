@@ -26,7 +26,7 @@ interface NodeHealth {
 interface HardwareMetrics {
   cpu: { percent: number; cores: number };
   memory: { percent: number; used_gb: number; total_gb: number };
-  gpu: { available: boolean; percent: number | null; memory_used_gb: number | null };
+  gpu: { available: boolean; percent: number | null; memory_used_gb: number | null; memory_total_gb: number | null };
   storage: { percent: number };
 }
 

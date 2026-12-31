@@ -218,3 +218,5 @@ logs/
 # Model cache
 models/
 model_cache/
+# Frontend dependencies
+node_modules/
